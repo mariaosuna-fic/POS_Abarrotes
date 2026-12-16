@@ -4,7 +4,9 @@ from tkinter import messagebox, ttk
 from conexion import crear_tablas
 from operaciones import (
     agregar_producto,
+    construir_texto_ticket,
     editar_producto,
+    generar_archivo_ticket,
     iniciar_sesion,
     listar_categorias,
     listar_mermas,
@@ -36,10 +38,37 @@ def entrar():
   abrir_menu(datos)
 
 
+def mostrar_ventana_ticket(parent, venta_id):
+  ruta = generar_archivo_ticket(venta_id)
+  texto = construir_texto_ticket(venta_id)
+  if not texto:
+    messagebox.showerror("Ticket", f"No se encontro la venta #{venta_id}.")
+    return
+
+  win = tk.Toplevel(parent)
+  win.title(f"Ticket de venta #{venta_id}")
+  win.geometry("420x470")
+
+  txt = tk.Text(win, font=("Consolas", 10), wrap="none", padx=10, pady=10)
+  txt.pack(fill="both", expand=True)
+  txt.insert("1.0", texto)
+  txt.config(state="disabled")
+
+  pie = tk.Frame(win)
+  pie.pack(fill="x", padx=10, pady=6)
+
+  if ruta:
+    tk.Label(
+        pie, text=f"Guardado en: {ruta}", font=("Arial", 8), fg="#444444"
+    ).pack(side="left")
+
+  tk.Button(pie, text="Cerrar", command=win.destroy).pack(side="right")
+
+
 def abrir_menu(datos):
   ventana = tk.Tk()
   ventana.title("POS Abarrotes")
-  ventana.geometry("980x620")
+  ventana.geometry("1000x650")
 
   tk.Label(
       ventana,
@@ -61,7 +90,7 @@ def abrir_menu(datos):
       tab_inicio,
       text=(
           "Modulos activos: Inventario (alta, busqueda y edicion), Mermas,"
-          " Ventas y Reportes."
+          " Ventas (efectivo/tarjeta + ticket) y Reportes."
       ),
   ).pack()
 
@@ -69,7 +98,6 @@ def abrir_menu(datos):
   tab_inv = ttk.Frame(pestanas)
   pestanas.add(tab_inv, text="Inventario y Mermas")
 
-  # Buscador sencillo en inventario
   barra_busqueda = tk.Frame(tab_inv)
   barra_busqueda.pack(fill="x", padx=8, pady=(4, 2))
 
@@ -119,6 +147,8 @@ def abrir_menu(datos):
   map_proveedores = {f"{pid} - {pnom}": pid for pid, pnom in proveedores_lista}
   id_to_prov_label = {pid: f"{pid} - {pnom}" for pid, pnom in proveedores_lista}
 
+  actualizar_buscador_ventas = None
+
   def cargar_tabla(_event=None):
     for item in tabla.get_children():
       tabla.delete(item)
@@ -128,6 +158,8 @@ def abrir_menu(datos):
       min_val = fila[7]
       etiqueta = ("bajo_stock",) if stock_val <= min_val else ()
       tabla.insert("", "end", values=fila, tags=etiqueta)
+    if callable(actualizar_buscador_ventas):
+      actualizar_buscador_ventas()
 
   def limpiar_busqueda():
     entry_buscar.delete(0, "end")
@@ -137,8 +169,6 @@ def abrir_menu(datos):
   tk.Button(barra_busqueda, text="Limpiar", command=limpiar_busqueda).pack(
       side="left", padx=4
   )
-
-  cargar_tabla()
 
   # Formulario completo para agregar producto
   marco_alta = ttk.LabelFrame(tab_inv, text="Nuevo producto")
@@ -267,7 +297,10 @@ def abrir_menu(datos):
 
   tk.Label(fila1_ed, text="Proveedor:").pack(side="left", padx=(6, 2))
   combo_ed_prov = ttk.Combobox(
-      fila1_ed, values=list(map_proveedores.keys()), state="readonly", width=16
+      fila1_ed,
+      values=list(map_proveedores.keys()),
+      state="readonly",
+      width=16,
   )
   combo_ed_prov.pack(side="left", padx=2)
 
@@ -341,7 +374,6 @@ def abrir_menu(datos):
     entry_ed_desc.delete(0, "end")
     entry_ed_desc.insert(0, prod["descripcion"])
 
-    # Si el campo de merma esta vacio, coloca el ID del producto seleccionado
     if not entry_id.get().strip():
       entry_id.insert(0, str(prod["id"]))
 
@@ -432,69 +464,318 @@ def abrir_menu(datos):
       side="left", padx=6
   )
 
-  # Pestaña Ventas
+  # Pestaña Ventas (buscador + carrito + descuento % + efectivo/tarjeta + ticket)
   tab_ventas = ttk.Frame(pestanas)
   pestanas.add(tab_ventas, text="Ventas")
 
-  marco_venta = ttk.LabelFrame(tab_ventas, text="Cobro rapido")
-  marco_venta.pack(fill="x", padx=10, pady=10)
+  marco_buscar_venta = ttk.LabelFrame(
+      tab_ventas, text="1. Buscar y seleccionar productos"
+  )
+  marco_buscar_venta.pack(fill="x", padx=10, pady=(6, 3))
 
-  tk.Label(marco_venta, text="ID Prod:").pack(side="left", padx=(6, 2))
-  entry_v_id = tk.Entry(marco_venta, width=6)
+  tk.Label(marco_buscar_venta, text="Buscar:").pack(side="left", padx=(6, 2))
+  entry_v_buscar = tk.Entry(marco_buscar_venta, width=28)
+  entry_v_buscar.pack(side="left", padx=2)
+
+  tabla_v_prod = ttk.Treeview(
+      tab_ventas,
+      columns=("id", "codigo", "nombre", "precio", "stock"),
+      show="headings",
+      height=5,
+  )
+  for col, texto, ancho in [
+      ("id", "ID", 45),
+      ("codigo", "Codigo", 95),
+      ("nombre", "Producto", 260),
+      ("precio", "Precio", 85),
+      ("stock", "Stock", 75),
+  ]:
+    tabla_v_prod.heading(col, text=texto)
+    tabla_v_prod.column(col, width=ancho)
+  tabla_v_prod.pack(fill="x", padx=10, pady=2)
+
+  def actualizar_buscador_ventas(_event=None):
+    for item in tabla_v_prod.get_children():
+      tabla_v_prod.delete(item)
+    for fila in listar_productos(entry_v_buscar.get()):
+      tabla_v_prod.insert(
+          "", "end", values=(fila[0], fila[1], fila[2], fila[5], fila[6])
+      )
+
+  def limpiar_buscador_venta():
+    entry_v_buscar.delete(0, "end")
+    actualizar_buscador_ventas()
+
+  entry_v_buscar.bind("<KeyRelease>", actualizar_buscador_ventas)
+  tk.Button(
+      marco_buscar_venta, text="Limpiar", command=limpiar_buscador_venta
+  ).pack(side="left", padx=4)
+
+  marco_agregar_carrito = ttk.LabelFrame(
+      tab_ventas, text="2. Agregar producto y cantidad al carrito"
+  )
+  marco_agregar_carrito.pack(fill="x", padx=10, pady=3)
+
+  tk.Label(marco_agregar_carrito, text="ID Prod:").pack(side="left", padx=(6, 2))
+  entry_v_id = tk.Entry(marco_agregar_carrito, width=6)
   entry_v_id.pack(side="left", padx=2)
 
-  tk.Label(marco_venta, text="Cantidad:").pack(side="left", padx=(8, 2))
-  entry_v_cant = tk.Entry(marco_venta, width=6)
+  tk.Label(marco_agregar_carrito, text="Cantidad:").pack(
+      side="left", padx=(8, 2)
+  )
+  entry_v_cant = tk.Entry(marco_agregar_carrito, width=6)
   entry_v_cant.pack(side="left", padx=2)
   entry_v_cant.insert(0, "1")
 
-  tk.Label(marco_venta, text="Descuento ($):").pack(side="left", padx=(8, 2))
-  entry_v_desc = tk.Entry(marco_venta, width=7)
-  entry_v_desc.pack(side="left", padx=2)
-  entry_v_desc.insert(0, "0")
+  carrito_venta = []
 
-  tk.Label(marco_venta, text="Efectivo ($):").pack(side="left", padx=(8, 2))
-  entry_v_efec = tk.Entry(marco_venta, width=8)
+  tabla_carrito = ttk.Treeview(
+      tab_ventas,
+      columns=("id", "nombre", "precio", "cantidad", "importe"),
+      show="headings",
+      height=5,
+  )
+  for col, texto, ancho in [
+      ("id", "ID", 45),
+      ("nombre", "Producto en carrito", 260),
+      ("precio", "Precio", 85),
+      ("cantidad", "Cantidad", 75),
+      ("importe", "Importe", 90),
+  ]:
+    tabla_carrito.heading(col, text=texto)
+    tabla_carrito.column(col, width=ancho)
+  tabla_carrito.pack(fill="both", expand=True, padx=10, pady=3)
+
+  marco_cobro = ttk.LabelFrame(tab_ventas, text="3. Total y cobro")
+  marco_cobro.pack(fill="x", padx=10, pady=(3, 6))
+
+  lbl_total_carrito = tk.Label(
+      marco_cobro,
+      text="Subtotal: $0.00 | Desc.: $0.00 | Total: $0.00",
+      font=("Arial", 10, "bold"),
+  )
+  lbl_total_carrito.pack(side="left", padx=(6, 10))
+
+  tk.Label(marco_cobro, text="Desc. (%):").pack(side="left", padx=(4, 2))
+  entry_v_desc_pct = tk.Entry(marco_cobro, width=5)
+  entry_v_desc_pct.pack(side="left", padx=2)
+  entry_v_desc_pct.insert(0, "0")
+
+  tk.Label(marco_cobro, text="Metodo:").pack(side="left", padx=(6, 2))
+  combo_metodo_pago = ttk.Combobox(
+      marco_cobro,
+      values=["Efectivo", "Tarjeta"],
+      state="readonly",
+      width=9,
+  )
+  combo_metodo_pago.current(0)
+  combo_metodo_pago.pack(side="left", padx=2)
+
+  tk.Label(marco_cobro, text="Efectivo ($):").pack(side="left", padx=(6, 2))
+  entry_v_efec = tk.Entry(marco_cobro, width=8)
   entry_v_efec.pack(side="left", padx=2)
 
-  lbl_resultado_venta = tk.Label(
-      tab_ventas,
-      text="Captura ID de producto, cantidad y efectivo para registrar la venta.",
-      font=("Arial", 10),
-  )
-  lbl_resultado_venta.pack(pady=10)
+  def cambiar_metodo_pago(_event=None):
+    if combo_metodo_pago.get() == "Tarjeta":
+      entry_v_efec.delete(0, "end")
+      entry_v_efec.config(state="disabled")
+    else:
+      entry_v_efec.config(state="normal")
 
-  def cobrar_venta():
+  combo_metodo_pago.bind("<<ComboboxSelected>>", cambiar_metodo_pago)
+
+  def refrescar_carrito(_event=None):
+    for item in tabla_carrito.get_children():
+      tabla_carrito.delete(item)
+    subtotal = 0.0
+    for item in carrito_venta:
+      imp = round(item["precio"] * item["cantidad"], 2)
+      subtotal = round(subtotal + imp, 2)
+      tabla_carrito.insert(
+          "",
+          "end",
+          values=(
+              item["producto_id"],
+              item["nombre"],
+              f"{item['precio']:.2f}",
+              item["cantidad"],
+              f"{imp:.2f}",
+          ),
+      )
+    try:
+      pct = float(entry_v_desc_pct.get() or 0)
+      pct = min(100.0, max(0.0, pct))
+    except ValueError:
+      pct = 0.0
+    descuento_monto = round(subtotal * (pct / 100.0), 2)
+    total = round(max(0.0, subtotal - descuento_monto), 2)
+    lbl_total_carrito.config(
+        text=(
+            f"Subtotal: ${subtotal:.2f} | Desc.: ${descuento_monto:.2f} |"
+            f" Total: ${total:.2f}"
+        )
+    )
+
+  entry_v_desc_pct.bind("<KeyRelease>", refrescar_carrito)
+
+  def seleccionar_producto_venta(_event=None):
+    seleccion = tabla_v_prod.selection()
+    if not seleccion:
+      return
+    valores = tabla_v_prod.item(seleccion[0], "values")
+    if not valores:
+      return
+    entry_v_id.delete(0, "end")
+    entry_v_id.insert(0, str(valores[0]))
+    if not entry_v_cant.get().strip():
+      entry_v_cant.insert(0, "1")
+
+  tabla_v_prod.bind("<<TreeviewSelect>>", seleccionar_producto_venta)
+
+  def agregar_al_carrito():
     try:
       id_p = int(entry_v_id.get())
       cant = int(entry_v_cant.get())
-      desc = float(entry_v_desc.get() or 0)
-      efec_texto = entry_v_efec.get().strip()
-      efec = float(efec_texto) if efec_texto else None
     except ValueError:
+      messagebox.showerror("Error", "ID y cantidad deben ser numeros enteros.")
+      return
+
+    if cant <= 0:
+      messagebox.showerror("Error", "La cantidad debe ser mayor a cero.")
+      return
+
+    prod = obtener_producto(id_p)
+    if not prod:
+      messagebox.showerror("Error", f"No existe un producto con ID {id_p}.")
+      return
+
+    existente = next(
+        (x for x in carrito_venta if x["producto_id"] == id_p), None
+    )
+    cantidad_total = cant + (existente["cantidad"] if existente else 0)
+    if cantidad_total > prod["stock"]:
       messagebox.showerror(
-          "Error", "Revisa que ID, cantidad, descuento y efectivo sean validos."
+          "Stock insuficiente",
+          f"{prod['nombre']} solo tiene {prod['stock']} disponibles.",
       )
       return
 
-    ok, msg = registrar_venta(
+    if existente:
+      existente["cantidad"] = cantidad_total
+    else:
+      carrito_venta.append({
+          "producto_id": prod["id"],
+          "nombre": prod["nombre"],
+          "precio": float(prod["precio"]),
+          "cantidad": cant,
+      })
+
+    entry_v_id.delete(0, "end")
+    entry_v_cant.delete(0, "end")
+    entry_v_cant.insert(0, "1")
+    refrescar_carrito()
+
+  def quitar_del_carrito():
+    seleccion = tabla_carrito.selection()
+    if not seleccion:
+      messagebox.showwarning(
+          "Carrito", "Selecciona un producto del carrito para quitarlo."
+      )
+      return
+    valores = tabla_carrito.item(seleccion[0], "values")
+    id_quitar = int(valores[0])
+    carrito_venta[:] = [
+        x for x in carrito_venta if x["producto_id"] != id_quitar
+    ]
+    refrescar_carrito()
+
+  def vaciar_carrito():
+    carrito_venta.clear()
+    refrescar_carrito()
+
+  tk.Button(
+      marco_agregar_carrito,
+      text="Agregar al carrito",
+      command=agregar_al_carrito,
+  ).pack(side="left", padx=6)
+  tk.Button(
+      marco_agregar_carrito,
+      text="Quitar seleccionado",
+      command=quitar_del_carrito,
+  ).pack(side="left", padx=4)
+  tk.Button(
+      marco_agregar_carrito, text="Vaciar carrito", command=vaciar_carrito
+  ).pack(side="left", padx=4)
+
+  lbl_resultado_venta = tk.Label(
+      tab_ventas,
+      text=(
+          "Agrega productos, elige Efectivo o Tarjeta y pulsa Registrar venta."
+      ),
+      font=("Arial", 9),
+  )
+  lbl_resultado_venta.pack(pady=(0, 4))
+
+  def cobrar_venta():
+    if not carrito_venta:
+      messagebox.showwarning(
+          "Venta", "Agrega al menos un producto al carrito antes de cobrar."
+      )
+      return
+    try:
+      pct = float(entry_v_desc_pct.get() or 0)
+      if pct < 0 or pct > 100:
+        messagebox.showerror(
+            "Error", "El descuento en porcentaje debe estar entre 0 y 100."
+        )
+        return
+      metodo = combo_metodo_pago.get() or "Efectivo"
+      if metodo == "Tarjeta":
+        efec = None
+      else:
+        efec_texto = entry_v_efec.get().strip()
+        efec = float(efec_texto) if efec_texto else None
+    except ValueError:
+      messagebox.showerror(
+          "Error", "Revisa que porcentaje de descuento y efectivo sean validos."
+      )
+      return
+
+    subtotal = round(
+        sum(x["precio"] * x["cantidad"] for x in carrito_venta), 2
+    )
+    descuento_monto = round(subtotal * (pct / 100.0), 2)
+
+    items_venta = [
+        {"producto_id": x["producto_id"], "cantidad": x["cantidad"]}
+        for x in carrito_venta
+    ]
+    ok, msg, venta_id = registrar_venta(
         datos["id"],
-        [{"producto_id": id_p, "cantidad": cant}],
-        descuento=desc,
+        items_venta,
+        descuento=descuento_monto,
         efectivo=efec,
+        metodo_pago=metodo,
     )
     lbl_resultado_venta.config(text=msg)
     if ok:
       messagebox.showinfo("Venta", msg)
-      entry_v_id.delete(0, "end")
+      carrito_venta.clear()
+      entry_v_desc_pct.delete(0, "end")
+      entry_v_desc_pct.insert(0, "0")
+      combo_metodo_pago.current(0)
+      entry_v_efec.config(state="normal")
       entry_v_efec.delete(0, "end")
+      refrescar_carrito()
       cargar_tabla()
       cargar_reportes()
+      if venta_id is not None:
+        mostrar_ventana_ticket(ventana, venta_id)
     else:
       messagebox.showerror("Venta", msg)
 
   tk.Button(
-      marco_venta,
+      marco_cobro,
       text="Registrar venta",
       command=cobrar_venta,
       bg="#2e7d32",
@@ -510,9 +791,27 @@ def abrir_menu(datos):
   )
   lbl_resumen.pack(anchor="w", padx=10, pady=(6, 2))
 
-  tk.Label(tab_rep, text="Ventas registradas", font=("Arial", 10, "bold")).pack(
-      anchor="w", padx=10, pady=(4, 2)
-  )
+  fila_titulo_ventas = tk.Frame(tab_rep)
+  fila_titulo_ventas.pack(fill="x", padx=10, pady=(4, 2))
+  tk.Label(
+      fila_titulo_ventas, text="Ventas registradas", font=("Arial", 10, "bold")
+  ).pack(side="left")
+
+  def ver_ticket_seleccionado():
+    seleccion = tabla_ventas.selection()
+    if not seleccion:
+      messagebox.showwarning(
+          "Ticket", "Selecciona una venta en la tabla para ver su ticket."
+      )
+      return
+    valores = tabla_ventas.item(seleccion[0], "values")
+    if valores:
+      mostrar_ventana_ticket(ventana, int(valores[0]))
+
+  tk.Button(
+      fila_titulo_ventas, text="Ver ticket", command=ver_ticket_seleccionado
+  ).pack(side="right")
+
   tabla_ventas = ttk.Treeview(
       tab_rep,
       columns=(
@@ -522,6 +821,7 @@ def abrir_menu(datos):
           "subtotal",
           "descuento",
           "total",
+          "metodo",
           "efectivo",
           "cambio",
       ),
@@ -529,14 +829,15 @@ def abrir_menu(datos):
       height=5,
   )
   for col, texto, ancho in [
-      ("id", "ID", 40),
-      ("fecha", "Fecha", 135),
-      ("cajero", "Cajero", 85),
-      ("subtotal", "Subtotal", 75),
-      ("descuento", "Desc.", 65),
-      ("total", "Total", 75),
-      ("efectivo", "Efectivo", 75),
-      ("cambio", "Cambio", 75),
+      ("id", "ID", 38),
+      ("fecha", "Fecha", 130),
+      ("cajero", "Cajero", 80),
+      ("subtotal", "Subtotal", 70),
+      ("descuento", "Desc.", 60),
+      ("total", "Total", 70),
+      ("metodo", "Metodo", 75),
+      ("efectivo", "Pagado", 70),
+      ("cambio", "Cambio", 70),
   ]:
     tabla_ventas.heading(col, text=texto)
     tabla_ventas.column(col, width=ancho)
@@ -623,6 +924,7 @@ def abrir_menu(datos):
     for fila in reporte_productos_bajo_stock():
       tabla_bajo.insert("", "end", values=fila)
 
+  cargar_tabla()
   cargar_reportes()
   tk.Button(tab_rep, text="Actualizar reportes", command=cargar_reportes).pack(
       pady=6

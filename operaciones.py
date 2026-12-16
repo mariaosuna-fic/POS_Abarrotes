@@ -1,6 +1,9 @@
 from datetime import datetime
+from pathlib import Path
 
 from conexion import conectar, crear_tablas
+
+CARPETA_TICKETS = Path("tickets")
 
 
 def iniciar_sesion(usuario, password):
@@ -273,10 +276,16 @@ def registrar_merma(id_producto, cantidad, motivo):
     return False, f"Error al registrar merma: {e}"
 
 
-def registrar_venta(cajero_id, items, descuento=0.0, efectivo=None):
+def registrar_venta(
+    cajero_id, items, descuento=0.0, efectivo=None, metodo_pago="Efectivo"
+):
   crear_tablas()
   if not items:
-    return False, "No hay productos en la venta."
+    return False, "No hay productos en la venta.", None
+
+  metodo = (metodo_pago or "Efectivo").strip()
+  if metodo not in ("Efectivo", "Tarjeta"):
+    return False, "Metodo de pago no valido (usa Efectivo o Tarjeta).", None
 
   conn = conectar()
   cursor = conn.cursor()
@@ -290,7 +299,7 @@ def registrar_venta(cajero_id, items, descuento=0.0, efectivo=None):
       if cantidad <= 0:
         conn.rollback()
         conn.close()
-        return False, "La cantidad debe ser mayor a cero."
+        return False, "La cantidad debe ser mayor a cero.", None
 
       cursor.execute(
           "SELECT nombre, precio, stock FROM productos WHERE id = ?",
@@ -300,7 +309,7 @@ def registrar_venta(cajero_id, items, descuento=0.0, efectivo=None):
       if not fila:
         conn.rollback()
         conn.close()
-        return False, f"Producto ID {producto_id} no encontrado."
+        return False, f"Producto ID {producto_id} no encontrado.", None
 
       nombre_prod, precio_unit, stock_actual = fila
       if cantidad > stock_actual:
@@ -309,6 +318,7 @@ def registrar_venta(cajero_id, items, descuento=0.0, efectivo=None):
         return (
             False,
             f"Stock insuficiente para {nombre_prod} ({stock_actual} disp.).",
+            None,
         )
 
       precio_red = round(float(precio_unit), 2)
@@ -318,21 +328,29 @@ def registrar_venta(cajero_id, items, descuento=0.0, efectivo=None):
 
     descuento_red = round(max(0.0, float(descuento or 0.0)), 2)
     total = round(max(0.0, subtotal - descuento_red), 2)
-    monto_efectivo = round(
-        total if efectivo is None else float(efectivo), 2
-    )
-    if monto_efectivo < total:
-      conn.rollback()
-      conn.close()
-      return False, f"Efectivo insuficiente (Total: ${total:.2f})."
 
-    cambio = round(monto_efectivo - total, 2)
+    if metodo == "Tarjeta":
+      monto_efectivo = total
+      cambio = 0.0
+    else:
+      monto_efectivo = round(
+          total if efectivo is None else float(efectivo), 2
+      )
+      if monto_efectivo < total:
+        conn.rollback()
+        conn.close()
+        return False, f"Efectivo insuficiente (Total: ${total:.2f}).", None
+      cambio = round(monto_efectivo - total, 2)
+
     fecha_actual = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     cursor.execute(
         """
-            INSERT INTO ventas (fecha, cajero_id, subtotal, descuento, total, efectivo, cambio)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO ventas (
+                fecha, cajero_id, subtotal, descuento, total,
+                metodo_pago, efectivo, cambio
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
         (
             fecha_actual,
@@ -340,6 +358,7 @@ def registrar_venta(cajero_id, items, descuento=0.0, efectivo=None):
             subtotal,
             descuento_red,
             total,
+            metodo,
             monto_efectivo,
             cambio,
         ),
@@ -361,17 +380,110 @@ def registrar_venta(cajero_id, items, descuento=0.0, efectivo=None):
 
     conn.commit()
     conn.close()
+
+    generar_archivo_ticket(venta_id)
+
+    if metodo == "Tarjeta":
+      return (
+          True,
+          f"Venta #{venta_id} registrada con Tarjeta. Total: ${total:.2f}",
+          venta_id,
+      )
     return (
         True,
         (
-            f"Venta #{venta_id} registrada. Total: ${total:.2f} | Cambio:"
-            f" ${cambio:.2f}"
+            f"Venta #{venta_id} registrada en Efectivo. Total: ${total:.2f} |"
+            f" Cambio: ${cambio:.2f}"
         ),
+        venta_id,
     )
   except Exception as e:
     conn.rollback()
     conn.close()
-    return False, f"Error al registrar venta: {e}"
+    return False, f"Error al registrar venta: {e}", None
+
+
+def construir_texto_ticket(venta_id):
+  crear_tablas()
+  conn = conectar()
+  cursor = conn.cursor()
+
+  cursor.execute(
+      """
+        SELECT v.id, v.fecha, COALESCE(u.usuario, 'cajero'),
+               v.subtotal, v.descuento, v.total,
+               COALESCE(v.metodo_pago, 'Efectivo'), v.efectivo, v.cambio
+        FROM ventas v
+        LEFT JOIN usuarios u ON v.cajero_id = u.id
+        WHERE v.id = ?
+        """,
+      (venta_id,),
+  )
+  venta = cursor.fetchone()
+  if not venta:
+    conn.close()
+    return None
+
+  cursor.execute(
+      """
+        SELECT COALESCE(p.nombre, 'Producto'), d.cantidad, d.precio_unitario, d.importe
+        FROM detalle_venta d
+        LEFT JOIN productos p ON d.producto_id = p.id
+        WHERE d.venta_id = ?
+        ORDER BY d.id ASC
+        """,
+      (venta_id,),
+  )
+  detalles = cursor.fetchall()
+  conn.close()
+
+  _, fecha, cajero, subtotal, descuento, total, metodo, pagado, cambio = venta
+
+  lineas = [
+      "========================================",
+      "            POS ABARROTES               ",
+      "       Culiacan, Sinaloa, Mexico        ",
+      "========================================",
+      f"Folio venta : #{venta_id}",
+      f"Fecha       : {fecha}",
+      f"Atendio     : {cajero}",
+      "----------------------------------------",
+      "PRODUCTO            CANT  PRECIO   IMP",
+      "----------------------------------------",
+  ]
+
+  for nombre, cant, precio_u, imp in detalles:
+    nombre_corto = str(nombre)[:18].ljust(18)
+    lineas.append(
+        f"{nombre_corto} {str(cant).rjust(4)} "
+        f"{f'{float(precio_u):.2f}'.rjust(7)} "
+        f"{f'{float(imp):.2f}'.rjust(7)}"
+    )
+
+  lineas.extend([
+      "----------------------------------------",
+      f"Subtotal    : ${float(subtotal):>8.2f}",
+      f"Descuento   : ${float(descuento):>8.2f}",
+      f"TOTAL       : ${float(total):>8.2f}",
+      f"Metodo pago : {metodo}",
+      f"Pagado      : ${float(pagado):>8.2f}",
+      f"Cambio      : ${float(cambio):>8.2f}",
+      "========================================",
+      "       Gracias por su compra!           ",
+      "========================================",
+  ])
+
+  return "\n".join(lineas)
+
+
+def generar_archivo_ticket(venta_id):
+  texto = construir_texto_ticket(venta_id)
+  if texto is None:
+    return None
+  CARPETA_TICKETS.mkdir(parents=True, exist_ok=True)
+  ruta = CARPETA_TICKETS / f"ticket_venta_{venta_id}.txt"
+  ruta.write_text(texto, encoding="utf-8")
+  return str(ruta)
 
 
 def listar_ventas():
@@ -379,7 +491,8 @@ def listar_ventas():
   conn = conectar()
   cursor = conn.cursor()
   cursor.execute("""
-        SELECT v.id, v.fecha, u.usuario, v.subtotal, v.descuento, v.total, v.efectivo, v.cambio
+        SELECT v.id, v.fecha, u.usuario, v.subtotal, v.descuento, v.total,
+               COALESCE(v.metodo_pago, 'Efectivo'), v.efectivo, v.cambio
         FROM ventas v
         LEFT JOIN usuarios u ON v.cajero_id = u.id
         ORDER BY v.id DESC
