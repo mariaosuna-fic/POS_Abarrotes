@@ -391,8 +391,9 @@ def abrir_menu(datos):
       entry_ed_desc.delete(0, "end")
       entry_ed_desc.insert(0, prod["descripcion"])
 
-      if not entry_id.get().strip():
-        entry_id.insert(0, str(prod["id"]))
+#Nota: Corregir el autollenado de ID en mermas
+      entry_id.delete(0, "end")
+      entry_id.insert(0, str(prod["id"]))
 
     tabla.bind("<<TreeviewSelect>>", cargar_producto_seleccionado)
 
