@@ -6,31 +6,281 @@ from conexion import conectar, crear_tablas
 CARPETA_TICKETS = Path("tickets")
 
 
-def iniciar_sesion(usuario, password):
+def iniciar_sesion(usuario_o_codigo, password):
   crear_tablas()
-  usuario = usuario.strip()
-  password = password.strip()
+  identificador = (usuario_o_codigo or "").strip()
+  password = (password or "").strip()
 
-  if not usuario or not password:
+  if not identificador or not password:
     return None
 
   conn = conectar()
   cursor = conn.cursor()
   cursor.execute(
       """
-        SELECT id, usuario, rol
+        SELECT id, COALESCE(codigo, ''), usuario, COALESCE(nombre_completo, ''),
+               rol, COALESCE(activo, 1)
         FROM usuarios
-        WHERE usuario = ? AND password = ?
+        WHERE (LOWER(usuario) = LOWER(?) OR UPPER(COALESCE(codigo, '')) = UPPER(?))
+          AND password = ?
         """,
-      (usuario, password),
+      (identificador, identificador, password),
   )
   fila = cursor.fetchone()
   conn.close()
 
-  if not fila:
+  if not fila or int(fila[5]) != 1:
     return None
 
-  return {"id": fila[0], "usuario": fila[1], "rol": fila[2]}
+  return {
+      "id": fila[0],
+      "codigo": fila[1],
+      "usuario": fila[2],
+      "nombre_completo": fila[3],
+      "rol": fila[4],
+  }
+
+
+def listar_usuarios():
+  crear_tablas()
+  conn = conectar()
+  cursor = conn.cursor()
+  cursor.execute("""
+        SELECT id, COALESCE(codigo, ''), usuario, COALESCE(nombre_completo, ''),
+               rol, CASE WHEN COALESCE(activo, 1) = 1 THEN 'Activo' ELSE 'Inactivo' END
+        FROM usuarios
+        ORDER BY id ASC
+    """)
+  filas = cursor.fetchall()
+  conn.close()
+  return filas
+
+
+def sugerir_siguiente_codigo_usuario():
+  crear_tablas()
+  conn = conectar()
+  cursor = conn.cursor()
+  cursor.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM usuarios")
+  siguiente = cursor.fetchone()[0]
+  conn.close()
+  return f"USR-{int(siguiente):03d}"
+
+
+def registrar_usuario(
+    codigo, usuario, password, rol, nombre_completo="", activo=1
+):
+  crear_tablas()
+  codigo_limpio = (codigo or "").strip().upper()
+  usuario_limpio = (usuario or "").strip()
+  nombre_limpio = (nombre_completo or "").strip()
+  password_limpia = (password or "").strip()
+  rol_limpio = (rol or "").strip()
+
+  if not codigo_limpio:
+    return False, "El codigo de usuario es obligatorio (ej. USR-003)."
+  if not usuario_limpio:
+    return False, "El nombre de usuario es obligatorio."
+  if len(password_limpia) < 4:
+    return False, "La contrasena debe tener al menos 4 caracteres."
+  if rol_limpio not in ("Administrador", "Cajero"):
+    return False, "El rol debe ser Administrador o Cajero."
+
+  conn = conectar()
+  cursor = conn.cursor()
+  try:
+    cursor.execute(
+        "SELECT id FROM usuarios WHERE UPPER(COALESCE(codigo, '')) = ?",
+        (codigo_limpio,),
+    )
+    if cursor.fetchone():
+      conn.close()
+      return False, f"Ya existe un usuario con el codigo {codigo_limpio}."
+
+    cursor.execute(
+        "SELECT id FROM usuarios WHERE LOWER(usuario) = LOWER(?)",
+        (usuario_limpio,),
+    )
+    if cursor.fetchone():
+      conn.close()
+      return False, f"El usuario '{usuario_limpio}' ya esta registrado."
+
+    cursor.execute(
+        """
+            INSERT INTO usuarios (codigo, usuario, nombre_completo, password, rol, activo)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+        (
+            codigo_limpio,
+            usuario_limpio,
+            nombre_limpio or usuario_limpio,
+            password_limpia,
+            rol_limpio,
+            1 if int(activo) == 1 else 0,
+        ),
+    )
+    conn.commit()
+    conn.close()
+    return (
+        True,
+        f"Usuario {usuario_limpio} ({codigo_limpio}) registrado correctamente.",
+    )
+  except Exception as e:
+    conn.rollback()
+    conn.close()
+    return False, f"No se pudo registrar el usuario: {e}"
+
+
+def editar_usuario(
+    id_usuario, codigo, usuario, rol, nombre_completo="", nueva_password=""
+):
+  crear_tablas()
+  codigo_limpio = (codigo or "").strip().upper()
+  usuario_limpio = (usuario or "").strip()
+  nombre_limpio = (nombre_completo or "").strip()
+  password_limpia = (nueva_password or "").strip()
+  rol_limpio = (rol or "").strip()
+
+  if not codigo_limpio:
+    return False, "El codigo de usuario es obligatorio."
+  if not usuario_limpio:
+    return False, "El nombre de usuario es obligatorio."
+  if password_limpia and len(password_limpia) < 4:
+    return False, "La nueva contrasena debe tener al menos 4 caracteres."
+  if rol_limpio not in ("Administrador", "Cajero"):
+    return False, "El rol debe ser Administrador o Cajero."
+
+  conn = conectar()
+  cursor = conn.cursor()
+  try:
+    cursor.execute(
+        "SELECT rol, COALESCE(activo, 1) FROM usuarios WHERE id = ?",
+        (id_usuario,),
+    )
+    actual = cursor.fetchone()
+    if not actual:
+      conn.close()
+      return False, "Usuario no encontrado."
+
+    rol_anterior, activo_actual = actual
+    if (
+        rol_anterior == "Administrador"
+        and rol_limpio != "Administrador"
+        and int(activo_actual) == 1
+    ):
+      cursor.execute(
+          "SELECT COUNT(*) FROM usuarios WHERE rol = 'Administrador' AND"
+          " COALESCE(activo, 1) = 1"
+      )
+      if cursor.fetchone()[0] <= 1:
+        conn.close()
+        return False, "Debe quedar al menos un Administrador activo."
+
+    cursor.execute(
+        "SELECT id FROM usuarios WHERE UPPER(COALESCE(codigo, '')) = ? AND id"
+        " != ?",
+        (codigo_limpio, id_usuario),
+    )
+    if cursor.fetchone():
+      conn.close()
+      return False, f"El codigo {codigo_limpio} ya pertenece a otro usuario."
+
+    cursor.execute(
+        "SELECT id FROM usuarios WHERE LOWER(usuario) = LOWER(?) AND id != ?",
+        (usuario_limpio, id_usuario),
+    )
+    if cursor.fetchone():
+      conn.close()
+      return False, f"El usuario '{usuario_limpio}' ya esta en uso."
+
+    if password_limpia:
+      cursor.execute(
+          """
+                UPDATE usuarios
+                SET codigo = ?,
+                    usuario = ?,
+                    nombre_completo = ?,
+                    rol = ?,
+                    password = ?
+                WHERE id = ?
+                """,
+          (
+              codigo_limpio,
+              usuario_limpio,
+              nombre_limpio or usuario_limpio,
+              rol_limpio,
+              password_limpia,
+              id_usuario,
+          ),
+      )
+    else:
+      cursor.execute(
+          """
+                UPDATE usuarios
+                SET codigo = ?,
+                    usuario = ?,
+                    nombre_completo = ?,
+                    rol = ?
+                WHERE id = ?
+                """,
+          (
+              codigo_limpio,
+              usuario_limpio,
+              nombre_limpio or usuario_limpio,
+              rol_limpio,
+              id_usuario,
+          ),
+      )
+
+    conn.commit()
+    conn.close()
+    return True, f"Usuario #{id_usuario} ({usuario_limpio}) actualizado."
+  except Exception as e:
+    conn.rollback()
+    conn.close()
+    return False, f"No se pudo actualizar el usuario: {e}"
+
+
+def cambiar_estado_usuario(id_usuario, usuario_actual_id):
+  crear_tablas()
+  if int(id_usuario) == int(usuario_actual_id):
+    return False, "No puedes desactivar tu propia cuenta en sesion."
+
+  conn = conectar()
+  cursor = conn.cursor()
+  try:
+    cursor.execute(
+        "SELECT usuario, rol, COALESCE(activo, 1) FROM usuarios WHERE id = ?",
+        (id_usuario,),
+    )
+    fila = cursor.fetchone()
+    if not fila:
+      conn.close()
+      return False, "Usuario no encontrado."
+
+    nombre_usr, rol_usr, estado_actual = fila
+    nuevo_estado = 0 if int(estado_actual) == 1 else 1
+
+    if rol_usr == "Administrador" and nuevo_estado == 0:
+      cursor.execute(
+          "SELECT COUNT(*) FROM usuarios WHERE rol = 'Administrador' AND"
+          " COALESCE(activo, 1) = 1"
+      )
+      if cursor.fetchone()[0] <= 1:
+        conn.close()
+        return False, "Debe quedar al menos un Administrador activo."
+
+    cursor.execute(
+        "UPDATE usuarios SET activo = ? WHERE id = ?",
+        (nuevo_estado, id_usuario),
+    )
+    conn.commit()
+    conn.close()
+    etiqueta = "activado" if nuevo_estado == 1 else "desactivado"
+    return True, f"Usuario '{nombre_usr}' {etiqueta}."
+  except Exception as e:
+    conn.rollback()
+    conn.close()
+    return False, f"No se pudo cambiar el estado: {e}"
 
 
 def listar_categorias():

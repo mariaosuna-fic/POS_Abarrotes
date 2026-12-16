@@ -4,38 +4,27 @@ from tkinter import messagebox, ttk
 from conexion import crear_tablas
 from operaciones import (
     agregar_producto,
+    cambiar_estado_usuario,
     construir_texto_ticket,
     editar_producto,
+    editar_usuario,
     generar_archivo_ticket,
     iniciar_sesion,
     listar_categorias,
     listar_mermas,
     listar_productos,
     listar_proveedores,
+    listar_usuarios,
     listar_ventas,
     obtener_producto,
     registrar_merma,
+    registrar_usuario,
     registrar_venta,
     reporte_mermas_resumen,
     reporte_productos_bajo_stock,
     reporte_ventas_resumen,
+    sugerir_siguiente_codigo_usuario,
 )
-
-
-def entrar():
-  usuario = entrada_usuario.get()
-  password = entrada_password.get()
-
-  datos = iniciar_sesion(usuario, password)
-  if datos is None:
-    messagebox.showerror("Error", "Usuario o contrasena incorrectos")
-    return
-
-  messagebox.showinfo(
-      "Bienvenido", f"Sesion iniciada: {datos['usuario']} ({datos['rol']})"
-  )
-  ventana_login.destroy()
-  abrir_menu(datos)
 
 
 def mostrar_ventana_ticket(parent, venta_id):
@@ -70,11 +59,36 @@ def abrir_menu(datos):
   ventana.title("POS Abarrotes")
   ventana.geometry("1000x650")
 
-  tk.Label(
-      ventana,
-      text=f"Usuario: {datos['usuario']} | Rol: {datos['rol']}",
+  es_admin = datos["rol"] == "Administrador"
+
+  barra_superior = tk.Frame(ventana)
+  barra_superior.pack(fill="x", padx=10, pady=(6, 0))
+
+  lbl_cabecera = tk.Label(
+      barra_superior,
+      text=(
+          f"Usuario: {datos['usuario']} ({datos['codigo']}) | Nombre:"
+          f" {datos['nombre_completo']} | Rol: {datos['rol']}"
+      ),
       font=("Arial", 10, "bold"),
-  ).pack(pady=6)
+  )
+  lbl_cabecera.pack(side="left")
+
+  def cerrar_sesion():
+    if messagebox.askyesno(
+        "Cerrar sesion",
+        f"¿Deseas cerrar la sesion de {datos['usuario']}?",
+    ):
+      ventana.destroy()
+      mostrar_login()
+
+  tk.Button(
+      barra_superior,
+      text="Cerrar sesion",
+      command=cerrar_sesion,
+      bg="#c62828",
+      fg="white",
+  ).pack(side="right")
 
   pestanas = ttk.Notebook(ventana)
   pestanas.pack(fill="both", expand=True, padx=10, pady=10)
@@ -86,385 +100,392 @@ def abrir_menu(datos):
   tk.Label(
       tab_inicio, text="Sistema de Punto de Venta - Abarrotes", font=("Arial", 12)
   ).pack(pady=15)
-  tk.Label(
-      tab_inicio,
-      text=(
-          "Modulos activos: Inventario (alta, busqueda y edicion), Mermas,"
-          " Ventas (efectivo/tarjeta + ticket) y Reportes."
-      ),
-  ).pack()
-
-  # Pestaña Inventario y Mermas
-  tab_inv = ttk.Frame(pestanas)
-  pestanas.add(tab_inv, text="Inventario y Mermas")
-
-  barra_busqueda = tk.Frame(tab_inv)
-  barra_busqueda.pack(fill="x", padx=8, pady=(4, 2))
-
-  tk.Label(barra_busqueda, text="Buscar producto:").pack(
-      side="left", padx=(2, 4)
-  )
-  entry_buscar = tk.Entry(barra_busqueda, width=28)
-  entry_buscar.pack(side="left", padx=2)
-
-  tabla = ttk.Treeview(
-      tab_inv,
-      columns=(
-          "id",
-          "codigo",
-          "nombre",
-          "cat",
-          "prov",
-          "precio",
-          "stock",
-          "min",
-          "desc",
-      ),
-      show="headings",
-      height=8,
-  )
-  for col, texto, ancho in [
-      ("id", "ID", 38),
-      ("codigo", "Codigo", 80),
-      ("nombre", "Producto", 150),
-      ("cat", "Categoria", 95),
-      ("prov", "Proveedor", 100),
-      ("precio", "Precio", 65),
-      ("stock", "Stock", 55),
-      ("min", "Min", 45),
-      ("desc", "Descripcion", 190),
-  ]:
-    tabla.heading(col, text=texto)
-    tabla.column(col, width=ancho)
-  tabla.tag_configure("bajo_stock", background="#fdecea", foreground="#9e1c1c")
-  tabla.pack(fill="both", expand=True, padx=8, pady=4)
-
-  categorias_lista = listar_categorias()
-  map_categorias = {f"{cid} - {cnom}": cid for cid, cnom in categorias_lista}
-  id_to_cat_label = {cid: f"{cid} - {cnom}" for cid, cnom in categorias_lista}
-
-  proveedores_lista = listar_proveedores()
-  map_proveedores = {f"{pid} - {pnom}": pid for pid, pnom in proveedores_lista}
-  id_to_prov_label = {pid: f"{pid} - {pnom}" for pid, pnom in proveedores_lista}
 
   actualizar_buscador_ventas = None
+  cargar_tabla = lambda _event=None: None
+  cargar_reportes = lambda: None
 
-  def cargar_tabla(_event=None):
-    for item in tabla.get_children():
-      tabla.delete(item)
-    texto_filtro = entry_buscar.get()
-    for fila in listar_productos(texto_filtro):
-      stock_val = fila[6]
-      min_val = fila[7]
-      etiqueta = ("bajo_stock",) if stock_val <= min_val else ()
-      tabla.insert("", "end", values=fila, tags=etiqueta)
-    if callable(actualizar_buscador_ventas):
-      actualizar_buscador_ventas()
+  # Pestaña Inventario y Mermas (solo visible para Administrador)
+  if es_admin:
+    tab_inv = ttk.Frame(pestanas)
+    pestanas.add(tab_inv, text="Inventario y Mermas")
 
-  def limpiar_busqueda():
-    entry_buscar.delete(0, "end")
-    cargar_tabla()
+    barra_busqueda = tk.Frame(tab_inv)
+    barra_busqueda.pack(fill="x", padx=8, pady=(4, 2))
 
-  entry_buscar.bind("<KeyRelease>", cargar_tabla)
-  tk.Button(barra_busqueda, text="Limpiar", command=limpiar_busqueda).pack(
-      side="left", padx=4
-  )
-
-  # Formulario completo para agregar producto
-  marco_alta = ttk.LabelFrame(tab_inv, text="Nuevo producto")
-  marco_alta.pack(fill="x", padx=8, pady=3)
-
-  fila1_alta = tk.Frame(marco_alta)
-  fila1_alta.pack(fill="x", padx=4, pady=2)
-
-  tk.Label(fila1_alta, text="Codigo:").pack(side="left", padx=(2, 2))
-  entry_cod = tk.Entry(fila1_alta, width=10)
-  entry_cod.pack(side="left", padx=2)
-
-  tk.Label(fila1_alta, text="Nombre:").pack(side="left", padx=(6, 2))
-  entry_nom = tk.Entry(fila1_alta, width=18)
-  entry_nom.pack(side="left", padx=2)
-
-  tk.Label(fila1_alta, text="Categoria:").pack(side="left", padx=(6, 2))
-  combo_cat = ttk.Combobox(
-      fila1_alta, values=list(map_categorias.keys()), state="readonly", width=16
-  )
-  if map_categorias:
-    combo_cat.current(0)
-  combo_cat.pack(side="left", padx=2)
-
-  tk.Label(fila1_alta, text="Proveedor:").pack(side="left", padx=(6, 2))
-  combo_prov = ttk.Combobox(
-      fila1_alta,
-      values=list(map_proveedores.keys()),
-      state="readonly",
-      width=16,
-  )
-  if map_proveedores:
-    combo_prov.current(0)
-  combo_prov.pack(side="left", padx=2)
-
-  fila2_alta = tk.Frame(marco_alta)
-  fila2_alta.pack(fill="x", padx=4, pady=2)
-
-  tk.Label(fila2_alta, text="Precio:").pack(side="left", padx=(2, 2))
-  entry_pre = tk.Entry(fila2_alta, width=7)
-  entry_pre.pack(side="left", padx=2)
-
-  tk.Label(fila2_alta, text="Stock:").pack(side="left", padx=(6, 2))
-  entry_stk = tk.Entry(fila2_alta, width=6)
-  entry_stk.pack(side="left", padx=2)
-
-  tk.Label(fila2_alta, text="Stock min:").pack(side="left", padx=(6, 2))
-  entry_min = tk.Entry(fila2_alta, width=6)
-  entry_min.pack(side="left", padx=2)
-  entry_min.insert(0, "5")
-
-  tk.Label(fila2_alta, text="Descripcion:").pack(side="left", padx=(6, 2))
-  entry_desc = tk.Entry(fila2_alta, width=28)
-  entry_desc.pack(side="left", padx=2)
-
-  def guardar_producto():
-    try:
-      precio = float(entry_pre.get())
-      stock = int(entry_stk.get())
-      stock_min = int(entry_min.get() or 5)
-    except ValueError:
-      messagebox.showerror(
-          "Error", "Precio, stock y stock minimo deben ser numeros."
-      )
-      return
-
-    if not combo_cat.get() or not combo_prov.get():
-      messagebox.showerror("Error", "Selecciona una categoria y un proveedor.")
-      return
-
-    ok, msg = agregar_producto(
-        entry_cod.get(),
-        entry_nom.get(),
-        categoria_id=map_categorias[combo_cat.get()],
-        proveedor_id=map_proveedores[combo_prov.get()],
-        precio=precio,
-        stock=stock,
-        stock_minimo=stock_min,
-        descripcion=entry_desc.get(),
+    tk.Label(barra_busqueda, text="Buscar producto:").pack(
+        side="left", padx=(2, 4)
     )
-    if ok:
-      messagebox.showinfo("Inventario", msg)
-      entry_cod.delete(0, "end")
-      entry_nom.delete(0, "end")
-      entry_pre.delete(0, "end")
-      entry_stk.delete(0, "end")
-      entry_min.delete(0, "end")
-      entry_min.insert(0, "5")
-      entry_desc.delete(0, "end")
-      cargar_tabla()
-      cargar_reportes()
-    else:
-      messagebox.showerror("Error", msg)
+    entry_buscar = tk.Entry(barra_busqueda, width=28)
+    entry_buscar.pack(side="left", padx=2)
 
-  tk.Button(fila2_alta, text="Agregar", command=guardar_producto).pack(
-      side="left", padx=8
-  )
-
-  # Formulario para editar producto seleccionado en la tabla
-  marco_editar = ttk.LabelFrame(
-      tab_inv, text="Editar producto seleccionado (selecciona una fila)"
-  )
-  marco_editar.pack(fill="x", padx=8, pady=3)
-
-  fila1_ed = tk.Frame(marco_editar)
-  fila1_ed.pack(fill="x", padx=4, pady=2)
-
-  lbl_ed_id = tk.Label(
-      fila1_ed, text="ID: -", font=("Arial", 9, "bold"), width=7
-  )
-  lbl_ed_id.pack(side="left", padx=(2, 4))
-
-  tk.Label(fila1_ed, text="Codigo:").pack(side="left", padx=(2, 2))
-  entry_ed_cod = tk.Entry(fila1_ed, width=10)
-  entry_ed_cod.pack(side="left", padx=2)
-
-  tk.Label(fila1_ed, text="Nombre:").pack(side="left", padx=(6, 2))
-  entry_ed_nom = tk.Entry(fila1_ed, width=18)
-  entry_ed_nom.pack(side="left", padx=2)
-
-  tk.Label(fila1_ed, text="Categoria:").pack(side="left", padx=(6, 2))
-  combo_ed_cat = ttk.Combobox(
-      fila1_ed, values=list(map_categorias.keys()), state="readonly", width=16
-  )
-  combo_ed_cat.pack(side="left", padx=2)
-
-  tk.Label(fila1_ed, text="Proveedor:").pack(side="left", padx=(6, 2))
-  combo_ed_prov = ttk.Combobox(
-      fila1_ed,
-      values=list(map_proveedores.keys()),
-      state="readonly",
-      width=16,
-  )
-  combo_ed_prov.pack(side="left", padx=2)
-
-  fila2_ed = tk.Frame(marco_editar)
-  fila2_ed.pack(fill="x", padx=4, pady=2)
-
-  tk.Label(fila2_ed, text="Precio:").pack(side="left", padx=(2, 2))
-  entry_ed_pre = tk.Entry(fila2_ed, width=7)
-  entry_ed_pre.pack(side="left", padx=2)
-
-  tk.Label(fila2_ed, text="Stock:").pack(side="left", padx=(6, 2))
-  entry_ed_stk = tk.Entry(fila2_ed, width=6)
-  entry_ed_stk.pack(side="left", padx=2)
-
-  tk.Label(fila2_ed, text="Stock min:").pack(side="left", padx=(6, 2))
-  entry_ed_min = tk.Entry(fila2_ed, width=6)
-  entry_ed_min.pack(side="left", padx=2)
-
-  tk.Label(fila2_ed, text="Descripcion:").pack(side="left", padx=(6, 2))
-  entry_ed_desc = tk.Entry(fila2_ed, width=26)
-  entry_ed_desc.pack(side="left", padx=2)
-
-  producto_en_edicion = {"id": None}
-
-  def limpiar_edicion():
-    producto_en_edicion["id"] = None
-    lbl_ed_id.config(text="ID: -")
-    for campo in (
-        entry_ed_cod,
-        entry_ed_nom,
-        entry_ed_pre,
-        entry_ed_stk,
-        entry_ed_min,
-        entry_ed_desc,
-    ):
-      campo.delete(0, "end")
-    combo_ed_cat.set("")
-    combo_ed_prov.set("")
-
-  def cargar_producto_seleccionado(_event=None):
-    seleccion = tabla.selection()
-    if not seleccion:
-      return
-    valores = tabla.item(seleccion[0], "values")
-    if not valores:
-      return
-    prod = obtener_producto(int(valores[0]))
-    if not prod:
-      return
-    producto_en_edicion["id"] = prod["id"]
-    lbl_ed_id.config(text=f"ID: {prod['id']}")
-
-    entry_ed_cod.delete(0, "end")
-    entry_ed_cod.insert(0, prod["codigo"])
-
-    entry_ed_nom.delete(0, "end")
-    entry_ed_nom.insert(0, prod["nombre"])
-
-    combo_ed_cat.set(id_to_cat_label.get(prod["categoria_id"], ""))
-    combo_ed_prov.set(id_to_prov_label.get(prod["proveedor_id"], ""))
-
-    entry_ed_pre.delete(0, "end")
-    entry_ed_pre.insert(0, str(prod["precio"]))
-
-    entry_ed_stk.delete(0, "end")
-    entry_ed_stk.insert(0, str(prod["stock"]))
-
-    entry_ed_min.delete(0, "end")
-    entry_ed_min.insert(0, str(prod["stock_minimo"]))
-
-    entry_ed_desc.delete(0, "end")
-    entry_ed_desc.insert(0, prod["descripcion"])
-
-    if not entry_id.get().strip():
-      entry_id.insert(0, str(prod["id"]))
-
-  tabla.bind("<<TreeviewSelect>>", cargar_producto_seleccionado)
-
-  def guardar_edicion():
-    if producto_en_edicion["id"] is None:
-      messagebox.showwarning(
-          "Editar producto", "Selecciona primero un producto en la tabla."
-      )
-      return
-    try:
-      precio = float(entry_ed_pre.get())
-      stock = int(entry_ed_stk.get())
-      stock_min = int(entry_ed_min.get())
-    except ValueError:
-      messagebox.showerror(
-          "Error", "Precio, stock y stock minimo deben ser numeros."
-      )
-      return
-
-    if not combo_ed_cat.get() or not combo_ed_prov.get():
-      messagebox.showerror("Error", "Selecciona una categoria y un proveedor.")
-      return
-
-    ok, msg = editar_producto(
-        id_producto=producto_en_edicion["id"],
-        codigo=entry_ed_cod.get(),
-        nombre=entry_ed_nom.get(),
-        categoria_id=map_categorias[combo_ed_cat.get()],
-        proveedor_id=map_proveedores[combo_ed_prov.get()],
-        precio=precio,
-        stock=stock,
-        stock_minimo=stock_min,
-        descripcion=entry_ed_desc.get(),
+    tabla = ttk.Treeview(
+        tab_inv,
+        columns=(
+            "id",
+            "codigo",
+            "nombre",
+            "cat",
+            "prov",
+            "precio",
+            "stock",
+            "min",
+            "desc",
+        ),
+        show="headings",
+        height=8,
     )
-    if ok:
-      messagebox.showinfo("Inventario", msg)
-      limpiar_edicion()
+    for col, texto, ancho in [
+        ("id", "ID", 38),
+        ("codigo", "Codigo", 80),
+        ("nombre", "Producto", 150),
+        ("cat", "Categoria", 95),
+        ("prov", "Proveedor", 100),
+        ("precio", "Precio", 65),
+        ("stock", "Stock", 55),
+        ("min", "Min", 45),
+        ("desc", "Descripcion", 190),
+    ]:
+      tabla.heading(col, text=texto)
+      tabla.column(col, width=ancho)
+    tabla.tag_configure(
+        "bajo_stock", background="#fdecea", foreground="#9e1c1c"
+    )
+    tabla.pack(fill="both", expand=True, padx=8, pady=4)
+
+    categorias_lista = listar_categorias()
+    map_categorias = {f"{cid} - {cnom}": cid for cid, cnom in categorias_lista}
+    id_to_cat_label = {cid: f"{cid} - {cnom}" for cid, cnom in categorias_lista}
+
+    proveedores_lista = listar_proveedores()
+    map_proveedores = {f"{pid} - {pnom}": pid for pid, pnom in proveedores_lista}
+    id_to_prov_label = {pid: f"{pid} - {pnom}" for pid, pnom in proveedores_lista}
+
+    def cargar_tabla(_event=None):
+      for item in tabla.get_children():
+        tabla.delete(item)
+      texto_filtro = entry_buscar.get()
+      for fila in listar_productos(texto_filtro):
+        stock_val = fila[6]
+        min_val = fila[7]
+        etiqueta = ("bajo_stock",) if stock_val <= min_val else ()
+        tabla.insert("", "end", values=fila, tags=etiqueta)
+      if callable(actualizar_buscador_ventas):
+        actualizar_buscador_ventas()
+
+    def limpiar_busqueda():
+      entry_buscar.delete(0, "end")
       cargar_tabla()
-      cargar_reportes()
-    else:
-      messagebox.showerror("Error", msg)
 
-  tk.Button(fila2_ed, text="Guardar cambios", command=guardar_edicion).pack(
-      side="left", padx=(8, 4)
-  )
-  tk.Button(fila2_ed, text="Limpiar", command=limpiar_edicion).pack(
-      side="left", padx=2
-  )
+    entry_buscar.bind("<KeyRelease>", cargar_tabla)
+    tk.Button(barra_busqueda, text="Limpiar", command=limpiar_busqueda).pack(
+        side="left", padx=4
+    )
 
-  # Formulario sencillo para registrar merma
-  marco_merma = ttk.LabelFrame(tab_inv, text="Registrar merma")
-  marco_merma.pack(fill="x", padx=8, pady=3)
+    # Formulario completo para agregar producto
+    marco_alta = ttk.LabelFrame(tab_inv, text="Nuevo producto")
+    marco_alta.pack(fill="x", padx=8, pady=3)
 
-  tk.Label(marco_merma, text="ID Prod:").pack(side="left", padx=(4, 2))
-  entry_id = tk.Entry(marco_merma, width=6)
-  entry_id.pack(side="left", padx=2)
+    fila1_alta = tk.Frame(marco_alta)
+    fila1_alta.pack(fill="x", padx=4, pady=2)
 
-  tk.Label(marco_merma, text="Cantidad:").pack(side="left", padx=(6, 2))
-  entry_cant = tk.Entry(marco_merma, width=6)
-  entry_cant.pack(side="left", padx=2)
+    tk.Label(fila1_alta, text="Codigo:").pack(side="left", padx=(2, 2))
+    entry_cod = tk.Entry(fila1_alta, width=10)
+    entry_cod.pack(side="left", padx=2)
 
-  tk.Label(marco_merma, text="Motivo:").pack(side="left", padx=(6, 2))
-  entry_mot = tk.Entry(marco_merma, width=22)
-  entry_mot.pack(side="left", padx=2)
+    tk.Label(fila1_alta, text="Nombre:").pack(side="left", padx=(6, 2))
+    entry_nom = tk.Entry(fila1_alta, width=18)
+    entry_nom.pack(side="left", padx=2)
 
-  def guardar_merma():
-    try:
-      id_p = int(entry_id.get())
-      cant = int(entry_cant.get())
-    except ValueError:
-      messagebox.showerror("Error", "ID y cantidad deben ser numeros enteros.")
-      return
+    tk.Label(fila1_alta, text="Categoria:").pack(side="left", padx=(6, 2))
+    combo_cat = ttk.Combobox(
+        fila1_alta,
+        values=list(map_categorias.keys()),
+        state="readonly",
+        width=16,
+    )
+    if map_categorias:
+      combo_cat.current(0)
+    combo_cat.pack(side="left", padx=2)
 
-    ok, msg = registrar_merma(id_p, cant, entry_mot.get())
-    if ok:
-      messagebox.showinfo("Merma", msg)
-      entry_id.delete(0, "end")
-      entry_cant.delete(0, "end")
-      entry_mot.delete(0, "end")
-      cargar_tabla()
-      cargar_reportes()
-    else:
-      messagebox.showerror("Merma", msg)
+    tk.Label(fila1_alta, text="Proveedor:").pack(side="left", padx=(6, 2))
+    combo_prov = ttk.Combobox(
+        fila1_alta,
+        values=list(map_proveedores.keys()),
+        state="readonly",
+        width=16,
+    )
+    if map_proveedores:
+      combo_prov.current(0)
+    combo_prov.pack(side="left", padx=2)
 
-  tk.Button(marco_merma, text="Registrar merma", command=guardar_merma).pack(
-      side="left", padx=6
-  )
+    fila2_alta = tk.Frame(marco_alta)
+    fila2_alta.pack(fill="x", padx=4, pady=2)
 
-  # Pestaña Ventas (buscador + carrito + descuento % + efectivo/tarjeta + ticket)
+    tk.Label(fila2_alta, text="Precio:").pack(side="left", padx=(2, 2))
+    entry_pre = tk.Entry(fila2_alta, width=7)
+    entry_pre.pack(side="left", padx=2)
+
+    tk.Label(fila2_alta, text="Stock:").pack(side="left", padx=(6, 2))
+    entry_stk = tk.Entry(fila2_alta, width=6)
+    entry_stk.pack(side="left", padx=2)
+
+    tk.Label(fila2_alta, text="Stock min:").pack(side="left", padx=(6, 2))
+    entry_min = tk.Entry(fila2_alta, width=6)
+    entry_min.pack(side="left", padx=2)
+    entry_min.insert(0, "5")
+
+    tk.Label(fila2_alta, text="Descripcion:").pack(side="left", padx=(6, 2))
+    entry_desc = tk.Entry(fila2_alta, width=28)
+    entry_desc.pack(side="left", padx=2)
+
+    def guardar_producto():
+      try:
+        precio = float(entry_pre.get())
+        stock = int(entry_stk.get())
+        stock_min = int(entry_min.get() or 5)
+      except ValueError:
+        messagebox.showerror(
+            "Error", "Precio, stock y stock minimo deben ser numeros."
+        )
+        return
+
+      if not combo_cat.get() or not combo_prov.get():
+        messagebox.showerror(
+            "Error", "Selecciona una categoria y un proveedor."
+        )
+        return
+
+      ok, msg = agregar_producto(
+          entry_cod.get(),
+          entry_nom.get(),
+          categoria_id=map_categorias[combo_cat.get()],
+          proveedor_id=map_proveedores[combo_prov.get()],
+          precio=precio,
+          stock=stock,
+          stock_minimo=stock_min,
+          descripcion=entry_desc.get(),
+      )
+      if ok:
+        messagebox.showinfo("Inventario", msg)
+        entry_cod.delete(0, "end")
+        entry_nom.delete(0, "end")
+        entry_pre.delete(0, "end")
+        entry_stk.delete(0, "end")
+        entry_min.delete(0, "end")
+        entry_min.insert(0, "5")
+        entry_desc.delete(0, "end")
+        cargar_tabla()
+        cargar_reportes()
+      else:
+        messagebox.showerror("Error", msg)
+
+    tk.Button(fila2_alta, text="Agregar", command=guardar_producto).pack(
+        side="left", padx=8
+    )
+
+    # Formulario para editar producto seleccionado en la tabla
+    marco_editar = ttk.LabelFrame(
+        tab_inv, text="Editar producto seleccionado (selecciona una fila)"
+    )
+    marco_editar.pack(fill="x", padx=8, pady=3)
+
+    fila1_ed = tk.Frame(marco_editar)
+    fila1_ed.pack(fill="x", padx=4, pady=2)
+
+    lbl_ed_id = tk.Label(
+        fila1_ed, text="ID: -", font=("Arial", 9, "bold"), width=7
+    )
+    lbl_ed_id.pack(side="left", padx=(2, 4))
+
+    tk.Label(fila1_ed, text="Codigo:").pack(side="left", padx=(2, 2))
+    entry_ed_cod = tk.Entry(fila1_ed, width=10)
+    entry_ed_cod.pack(side="left", padx=2)
+
+    tk.Label(fila1_ed, text="Nombre:").pack(side="left", padx=(6, 2))
+    entry_ed_nom = tk.Entry(fila1_ed, width=18)
+    entry_ed_nom.pack(side="left", padx=2)
+
+    tk.Label(fila1_ed, text="Categoria:").pack(side="left", padx=(6, 2))
+    combo_ed_cat = ttk.Combobox(
+        fila1_ed, values=list(map_categorias.keys()), state="readonly", width=16
+    )
+    combo_ed_cat.pack(side="left", padx=2)
+
+    tk.Label(fila1_ed, text="Proveedor:").pack(side="left", padx=(6, 2))
+    combo_ed_prov = ttk.Combobox(
+        fila1_ed,
+        values=list(map_proveedores.keys()),
+        state="readonly",
+        width=16,
+    )
+    combo_ed_prov.pack(side="left", padx=2)
+
+    fila2_ed = tk.Frame(marco_editar)
+    fila2_ed.pack(fill="x", padx=4, pady=2)
+
+    tk.Label(fila2_ed, text="Precio:").pack(side="left", padx=(2, 2))
+    entry_ed_pre = tk.Entry(fila2_ed, width=7)
+    entry_ed_pre.pack(side="left", padx=2)
+
+    tk.Label(fila2_ed, text="Stock:").pack(side="left", padx=(6, 2))
+    entry_ed_stk = tk.Entry(fila2_ed, width=6)
+    entry_ed_stk.pack(side="left", padx=2)
+
+    tk.Label(fila2_ed, text="Stock min:").pack(side="left", padx=(6, 2))
+    entry_ed_min = tk.Entry(fila2_ed, width=6)
+    entry_ed_min.pack(side="left", padx=2)
+
+    tk.Label(fila2_ed, text="Descripcion:").pack(side="left", padx=(6, 2))
+    entry_ed_desc = tk.Entry(fila2_ed, width=26)
+    entry_ed_desc.pack(side="left", padx=2)
+
+    producto_en_edicion = {"id": None}
+
+    def limpiar_edicion():
+      producto_en_edicion["id"] = None
+      lbl_ed_id.config(text="ID: -")
+      for campo in (
+          entry_ed_cod,
+          entry_ed_nom,
+          entry_ed_pre,
+          entry_ed_stk,
+          entry_ed_min,
+          entry_ed_desc,
+      ):
+        campo.delete(0, "end")
+      combo_ed_cat.set("")
+      combo_ed_prov.set("")
+
+    def cargar_producto_seleccionado(_event=None):
+      seleccion = tabla.selection()
+      if not seleccion:
+        return
+      valores = tabla.item(seleccion[0], "values")
+      if not valores:
+        return
+      prod = obtener_producto(int(valores[0]))
+      if not prod:
+        return
+      producto_en_edicion["id"] = prod["id"]
+      lbl_ed_id.config(text=f"ID: {prod['id']}")
+
+      entry_ed_cod.delete(0, "end")
+      entry_ed_cod.insert(0, prod["codigo"])
+
+      entry_ed_nom.delete(0, "end")
+      entry_ed_nom.insert(0, prod["nombre"])
+
+      combo_ed_cat.set(id_to_cat_label.get(prod["categoria_id"], ""))
+      combo_ed_prov.set(id_to_prov_label.get(prod["proveedor_id"], ""))
+
+      entry_ed_pre.delete(0, "end")
+      entry_ed_pre.insert(0, str(prod["precio"]))
+
+      entry_ed_stk.delete(0, "end")
+      entry_ed_stk.insert(0, str(prod["stock"]))
+
+      entry_ed_min.delete(0, "end")
+      entry_ed_min.insert(0, str(prod["stock_minimo"]))
+
+      entry_ed_desc.delete(0, "end")
+      entry_ed_desc.insert(0, prod["descripcion"])
+
+      if not entry_id.get().strip():
+        entry_id.insert(0, str(prod["id"]))
+
+    tabla.bind("<<TreeviewSelect>>", cargar_producto_seleccionado)
+
+    def guardar_edicion():
+      if producto_en_edicion["id"] is None:
+        messagebox.showwarning(
+            "Editar producto", "Selecciona primero un producto en la tabla."
+        )
+        return
+      try:
+        precio = float(entry_ed_pre.get())
+        stock = int(entry_ed_stk.get())
+        stock_min = int(entry_ed_min.get())
+      except ValueError:
+        messagebox.showerror(
+            "Error", "Precio, stock y stock minimo deben ser numeros."
+        )
+        return
+
+      if not combo_ed_cat.get() or not combo_ed_prov.get():
+        messagebox.showerror(
+            "Error", "Selecciona una categoria y un proveedor."
+        )
+        return
+
+      ok, msg = editar_producto(
+          id_producto=producto_en_edicion["id"],
+          codigo=entry_ed_cod.get(),
+          nombre=entry_ed_nom.get(),
+          categoria_id=map_categorias[combo_ed_cat.get()],
+          proveedor_id=map_proveedores[combo_ed_prov.get()],
+          precio=precio,
+          stock=stock,
+          stock_minimo=stock_min,
+          descripcion=entry_ed_desc.get(),
+      )
+      if ok:
+        messagebox.showinfo("Inventario", msg)
+        limpiar_edicion()
+        cargar_tabla()
+        cargar_reportes()
+      else:
+        messagebox.showerror("Error", msg)
+
+    tk.Button(fila2_ed, text="Guardar cambios", command=guardar_edicion).pack(
+        side="left", padx=(8, 4)
+    )
+    tk.Button(fila2_ed, text="Limpiar", command=limpiar_edicion).pack(
+        side="left", padx=2
+    )
+
+    # Formulario sencillo para registrar merma
+    marco_merma = ttk.LabelFrame(tab_inv, text="Registrar merma")
+    marco_merma.pack(fill="x", padx=8, pady=3)
+
+    tk.Label(marco_merma, text="ID Prod:").pack(side="left", padx=(4, 2))
+    entry_id = tk.Entry(marco_merma, width=6)
+    entry_id.pack(side="left", padx=2)
+
+    tk.Label(marco_merma, text="Cantidad:").pack(side="left", padx=(6, 2))
+    entry_cant = tk.Entry(marco_merma, width=6)
+    entry_cant.pack(side="left", padx=2)
+
+    tk.Label(marco_merma, text="Motivo:").pack(side="left", padx=(6, 2))
+    entry_mot = tk.Entry(marco_merma, width=22)
+    entry_mot.pack(side="left", padx=2)
+
+    def guardar_merma():
+      try:
+        id_p = int(entry_id.get())
+        cant = int(entry_cant.get())
+      except ValueError:
+        messagebox.showerror(
+            "Error", "ID y cantidad deben ser numeros enteros."
+        )
+        return
+
+      ok, msg = registrar_merma(id_p, cant, entry_mot.get())
+      if ok:
+        messagebox.showinfo("Merma", msg)
+        entry_id.delete(0, "end")
+        entry_cant.delete(0, "end")
+        entry_mot.delete(0, "end")
+        cargar_tabla()
+        cargar_reportes()
+      else:
+        messagebox.showerror("Merma", msg)
+
+    tk.Button(marco_merma, text="Registrar merma", command=guardar_merma).pack(
+        side="left", padx=6
+    )
+
+  # Pestaña Ventas (disponible para Cajero y Administrador)
   tab_ventas = ttk.Frame(pestanas)
   pestanas.add(tab_ventas, text="Ventas")
 
@@ -782,173 +803,458 @@ def abrir_menu(datos):
       fg="white",
   ).pack(side="left", padx=8)
 
-  # Pestaña Reportes
-  tab_rep = ttk.Frame(pestanas)
-  pestanas.add(tab_rep, text="Reportes")
+  # Pestaña Reportes (solo visible para Administrador)
+  if es_admin:
+    tab_rep = ttk.Frame(pestanas)
+    pestanas.add(tab_rep, text="Reportes")
 
-  lbl_resumen = tk.Label(
-      tab_rep, text="", font=("Arial", 10, "bold"), justify="left"
-  )
-  lbl_resumen.pack(anchor="w", padx=10, pady=(6, 2))
-
-  fila_titulo_ventas = tk.Frame(tab_rep)
-  fila_titulo_ventas.pack(fill="x", padx=10, pady=(4, 2))
-  tk.Label(
-      fila_titulo_ventas, text="Ventas registradas", font=("Arial", 10, "bold")
-  ).pack(side="left")
-
-  def ver_ticket_seleccionado():
-    seleccion = tabla_ventas.selection()
-    if not seleccion:
-      messagebox.showwarning(
-          "Ticket", "Selecciona una venta en la tabla para ver su ticket."
-      )
-      return
-    valores = tabla_ventas.item(seleccion[0], "values")
-    if valores:
-      mostrar_ventana_ticket(ventana, int(valores[0]))
-
-  tk.Button(
-      fila_titulo_ventas, text="Ver ticket", command=ver_ticket_seleccionado
-  ).pack(side="right")
-
-  tabla_ventas = ttk.Treeview(
-      tab_rep,
-      columns=(
-          "id",
-          "fecha",
-          "cajero",
-          "subtotal",
-          "descuento",
-          "total",
-          "metodo",
-          "efectivo",
-          "cambio",
-      ),
-      show="headings",
-      height=5,
-  )
-  for col, texto, ancho in [
-      ("id", "ID", 38),
-      ("fecha", "Fecha", 130),
-      ("cajero", "Cajero", 80),
-      ("subtotal", "Subtotal", 70),
-      ("descuento", "Desc.", 60),
-      ("total", "Total", 70),
-      ("metodo", "Metodo", 75),
-      ("efectivo", "Pagado", 70),
-      ("cambio", "Cambio", 70),
-  ]:
-    tabla_ventas.heading(col, text=texto)
-    tabla_ventas.column(col, width=ancho)
-  tabla_ventas.pack(fill="x", padx=10, pady=2)
-
-  tk.Label(tab_rep, text="Mermas registradas", font=("Arial", 10, "bold")).pack(
-      anchor="w", padx=10, pady=(6, 2)
-  )
-  tabla_mermas = ttk.Treeview(
-      tab_rep,
-      columns=("id", "producto", "cantidad", "motivo", "fecha"),
-      show="headings",
-      height=4,
-  )
-  for col, texto, ancho in [
-      ("id", "ID", 40),
-      ("producto", "Producto", 180),
-      ("cantidad", "Cantidad", 75),
-      ("motivo", "Motivo", 180),
-      ("fecha", "Fecha", 135),
-  ]:
-    tabla_mermas.heading(col, text=texto)
-    tabla_mermas.column(col, width=ancho)
-  tabla_mermas.pack(fill="x", padx=10, pady=2)
-
-  tk.Label(
-      tab_rep,
-      text="Productos en o bajo stock minimo",
-      font=("Arial", 10, "bold"),
-  ).pack(anchor="w", padx=10, pady=(6, 2))
-  tabla_bajo = ttk.Treeview(
-      tab_rep,
-      columns=(
-          "id",
-          "codigo",
-          "nombre",
-          "cat",
-          "prov",
-          "stock",
-          "min",
-          "desc",
-      ),
-      show="headings",
-      height=4,
-  )
-  for col, texto, ancho in [
-      ("id", "ID", 38),
-      ("codigo", "Codigo", 75),
-      ("nombre", "Producto", 150),
-      ("cat", "Categoria", 90),
-      ("prov", "Proveedor", 95),
-      ("stock", "Stock", 55),
-      ("min", "Min", 45),
-      ("desc", "Descripcion", 170),
-  ]:
-    tabla_bajo.heading(col, text=texto)
-    tabla_bajo.column(col, width=ancho)
-  tabla_bajo.pack(fill="x", padx=10, pady=2)
-
-  def cargar_reportes():
-    res_v = reporte_ventas_resumen()
-    res_m = reporte_mermas_resumen()
-    lbl_resumen.config(
-        text=(
-            f"Ventas: {res_v['total_ventas']} | Ingresos totales:"
-            f" ${res_v['ingresos_totales']:.2f} (Desc.:"
-            f" ${res_v['descuentos']:.2f}) | Mermas: {res_m['total_registros']}"
-            f" ({res_m['unidades_mermadas']} uds)"
-        )
+    lbl_resumen = tk.Label(
+        tab_rep, text="", font=("Arial", 10, "bold"), justify="left"
     )
+    lbl_resumen.pack(anchor="w", padx=10, pady=(6, 2))
 
-    for item in tabla_ventas.get_children():
-      tabla_ventas.delete(item)
-    for fila in listar_ventas():
-      tabla_ventas.insert("", "end", values=fila)
+    fila_titulo_ventas = tk.Frame(tab_rep)
+    fila_titulo_ventas.pack(fill="x", padx=10, pady=(4, 2))
+    tk.Label(
+        fila_titulo_ventas, text="Ventas registradas", font=("Arial", 10, "bold")
+    ).pack(side="left")
 
-    for item in tabla_mermas.get_children():
-      tabla_mermas.delete(item)
-    for fila in listar_mermas():
-      tabla_mermas.insert("", "end", values=fila)
+    def ver_ticket_seleccionado():
+      seleccion = tabla_ventas.selection()
+      if not seleccion:
+        messagebox.showwarning(
+            "Ticket", "Selecciona una venta en la tabla para ver su ticket."
+        )
+        return
+      valores = tabla_ventas.item(seleccion[0], "values")
+      if valores:
+        mostrar_ventana_ticket(ventana, int(valores[0]))
 
-    for item in tabla_bajo.get_children():
-      tabla_bajo.delete(item)
-    for fila in reporte_productos_bajo_stock():
-      tabla_bajo.insert("", "end", values=fila)
+    tk.Button(
+        fila_titulo_ventas, text="Ver ticket", command=ver_ticket_seleccionado
+    ).pack(side="right")
 
+    tabla_ventas = ttk.Treeview(
+        tab_rep,
+        columns=(
+            "id",
+            "fecha",
+            "cajero",
+            "subtotal",
+            "descuento",
+            "total",
+            "metodo",
+            "efectivo",
+            "cambio",
+        ),
+        show="headings",
+        height=5,
+    )
+    for col, texto, ancho in [
+        ("id", "ID", 38),
+        ("fecha", "Fecha", 130),
+        ("cajero", "Cajero", 80),
+        ("subtotal", "Subtotal", 70),
+        ("descuento", "Desc.", 60),
+        ("total", "Total", 70),
+        ("metodo", "Metodo", 75),
+        ("efectivo", "Pagado", 70),
+        ("cambio", "Cambio", 70),
+    ]:
+      tabla_ventas.heading(col, text=texto)
+      tabla_ventas.column(col, width=ancho)
+    tabla_ventas.pack(fill="x", padx=10, pady=2)
+
+    tk.Label(
+        tab_rep, text="Mermas registradas", font=("Arial", 10, "bold")
+    ).pack(anchor="w", padx=10, pady=(6, 2))
+    tabla_mermas = ttk.Treeview(
+        tab_rep,
+        columns=("id", "producto", "cantidad", "motivo", "fecha"),
+        show="headings",
+        height=4,
+    )
+    for col, texto, ancho in [
+        ("id", "ID", 40),
+        ("producto", "Producto", 180),
+        ("cantidad", "Cantidad", 75),
+        ("motivo", "Motivo", 180),
+        ("fecha", "Fecha", 135),
+    ]:
+      tabla_mermas.heading(col, text=texto)
+      tabla_mermas.column(col, width=ancho)
+    tabla_mermas.pack(fill="x", padx=10, pady=2)
+
+    tk.Label(
+        tab_rep,
+        text="Productos en o bajo stock minimo",
+        font=("Arial", 10, "bold"),
+    ).pack(anchor="w", padx=10, pady=(6, 2))
+    tabla_bajo = ttk.Treeview(
+        tab_rep,
+        columns=(
+            "id",
+            "codigo",
+            "nombre",
+            "cat",
+            "prov",
+            "stock",
+            "min",
+            "desc",
+        ),
+        show="headings",
+        height=4,
+    )
+    for col, texto, ancho in [
+        ("id", "ID", 38),
+        ("codigo", "Codigo", 75),
+        ("nombre", "Producto", 150),
+        ("cat", "Categoria", 90),
+        ("prov", "Proveedor", 95),
+        ("stock", "Stock", 55),
+        ("min", "Min", 45),
+        ("desc", "Descripcion", 170),
+    ]:
+      tabla_bajo.heading(col, text=texto)
+      tabla_bajo.column(col, width=ancho)
+    tabla_bajo.pack(fill="x", padx=10, pady=2)
+
+    def cargar_reportes():
+      res_v = reporte_ventas_resumen()
+      res_m = reporte_mermas_resumen()
+      lbl_resumen.config(
+          text=(
+              f"Ventas: {res_v['total_ventas']} | Ingresos totales:"
+              f" ${res_v['ingresos_totales']:.2f} (Desc.:"
+              f" ${res_v['descuentos']:.2f}) | Mermas:"
+              f" {res_m['total_registros']} ({res_m['unidades_mermadas']} uds)"
+          )
+      )
+
+      for item in tabla_ventas.get_children():
+        tabla_ventas.delete(item)
+      for fila in listar_ventas():
+        tabla_ventas.insert("", "end", values=fila)
+
+      for item in tabla_mermas.get_children():
+        tabla_mermas.delete(item)
+      for fila in listar_mermas():
+        tabla_mermas.insert("", "end", values=fila)
+
+      for item in tabla_bajo.get_children():
+        tabla_bajo.delete(item)
+      for fila in reporte_productos_bajo_stock():
+        tabla_bajo.insert("", "end", values=fila)
+
+    tk.Button(
+        tab_rep, text="Actualizar reportes", command=cargar_reportes
+    ).pack(pady=6)
+
+  # Pestaña Usuarios (solo visible para Administrador)
+  if es_admin:
+    tab_usuarios = ttk.Frame(pestanas)
+    pestanas.add(tab_usuarios, text="Usuarios")
+
+    barra_usr_top = tk.Frame(tab_usuarios)
+    barra_usr_top.pack(fill="x", padx=10, pady=(6, 2))
+    tk.Label(
+        barra_usr_top,
+        text="Usuarios registrados en el sistema",
+        font=("Arial", 10, "bold"),
+    ).pack(side="left")
+
+    tabla_usuarios = ttk.Treeview(
+        tab_usuarios,
+        columns=("id", "codigo", "usuario", "nombre", "rol", "estado"),
+        show="headings",
+        height=6,
+    )
+    for col, texto, ancho in [
+        ("id", "ID", 45),
+        ("codigo", "Codigo", 95),
+        ("usuario", "Usuario", 130),
+        ("nombre", "Nombre completo", 240),
+        ("rol", "Rol", 120),
+        ("estado", "Estado", 90),
+    ]:
+      tabla_usuarios.heading(col, text=texto)
+      tabla_usuarios.column(col, width=ancho)
+    tabla_usuarios.pack(fill="both", expand=True, padx=10, pady=3)
+
+    def cargar_usuarios():
+      for item in tabla_usuarios.get_children():
+        tabla_usuarios.delete(item)
+      for fila in listar_usuarios():
+        tabla_usuarios.insert("", "end", values=fila)
+
+    def alternar_estado_usuario():
+      seleccion = tabla_usuarios.selection()
+      if not seleccion:
+        messagebox.showwarning(
+            "Usuarios", "Selecciona primero un usuario de la tabla."
+        )
+        return
+      valores = tabla_usuarios.item(seleccion[0], "values")
+      ok, msg = cambiar_estado_usuario(int(valores[0]), datos["id"])
+      if ok:
+        messagebox.showinfo("Usuarios", msg)
+        cargar_usuarios()
+      else:
+        messagebox.showerror("Usuarios", msg)
+
+    tk.Button(
+        barra_usr_top,
+        text="Activar / Desactivar seleccionado",
+        command=alternar_estado_usuario,
+    ).pack(side="right")
+
+    # Formulario para registrar nuevo usuario
+    marco_nuevo_usr = ttk.LabelFrame(
+        tab_usuarios, text="Registrar nuevo usuario"
+    )
+    marco_nuevo_usr.pack(fill="x", padx=10, pady=3)
+
+    fila1_usr = tk.Frame(marco_nuevo_usr)
+    fila1_usr.pack(fill="x", padx=6, pady=3)
+
+    tk.Label(fila1_usr, text="Codigo:").pack(side="left", padx=(2, 2))
+    entry_u_cod = tk.Entry(fila1_usr, width=11)
+    entry_u_cod.pack(side="left", padx=2)
+    entry_u_cod.insert(0, sugerir_siguiente_codigo_usuario())
+
+    tk.Label(fila1_usr, text="Usuario:").pack(side="left", padx=(8, 2))
+    entry_u_usr = tk.Entry(fila1_usr, width=15)
+    entry_u_usr.pack(side="left", padx=2)
+
+    tk.Label(fila1_usr, text="Nombre completo:").pack(side="left", padx=(8, 2))
+    entry_u_nom = tk.Entry(fila1_usr, width=26)
+    entry_u_nom.pack(side="left", padx=2)
+
+    fila2_usr = tk.Frame(marco_nuevo_usr)
+    fila2_usr.pack(fill="x", padx=6, pady=3)
+
+    tk.Label(fila2_usr, text="Contrasena:").pack(side="left", padx=(2, 2))
+    entry_u_pass = tk.Entry(fila2_usr, show="*", width=15)
+    entry_u_pass.pack(side="left", padx=2)
+
+    tk.Label(fila2_usr, text="Rol:").pack(side="left", padx=(8, 2))
+    combo_u_rol = ttk.Combobox(
+        fila2_usr,
+        values=["Cajero", "Administrador"],
+        state="readonly",
+        width=15,
+    )
+    combo_u_rol.current(0)
+    combo_u_rol.pack(side="left", padx=2)
+
+    def guardar_nuevo_usuario():
+      ok, msg = registrar_usuario(
+          codigo=entry_u_cod.get(),
+          usuario=entry_u_usr.get(),
+          password=entry_u_pass.get(),
+          rol=combo_u_rol.get(),
+          nombre_completo=entry_u_nom.get(),
+      )
+      if ok:
+        messagebox.showinfo("Usuarios", msg)
+        entry_u_usr.delete(0, "end")
+        entry_u_nom.delete(0, "end")
+        entry_u_pass.delete(0, "end")
+        combo_u_rol.current(0)
+        entry_u_cod.delete(0, "end")
+        entry_u_cod.insert(0, sugerir_siguiente_codigo_usuario())
+        cargar_usuarios()
+      else:
+        messagebox.showerror("Usuarios", msg)
+
+    tk.Button(
+        fila2_usr,
+        text="Registrar usuario",
+        command=guardar_nuevo_usuario,
+        bg="#1565c0",
+        fg="white",
+    ).pack(side="left", padx=10)
+
+    # Formulario para editar usuario seleccionado
+    marco_editar_usr = ttk.LabelFrame(
+        tab_usuarios, text="Editar usuario seleccionado (selecciona una fila)"
+    )
+    marco_editar_usr.pack(fill="x", padx=10, pady=(3, 8))
+
+    fila1_ed_usr = tk.Frame(marco_editar_usr)
+    fila1_ed_usr.pack(fill="x", padx=6, pady=3)
+
+    lbl_ed_usr_id = tk.Label(
+        fila1_ed_usr, text="ID: -", font=("Arial", 9, "bold"), width=7
+    )
+    lbl_ed_usr_id.pack(side="left", padx=(2, 4))
+
+    tk.Label(fila1_ed_usr, text="Codigo:").pack(side="left", padx=(2, 2))
+    entry_ed_u_cod = tk.Entry(fila1_ed_usr, width=11)
+    entry_ed_u_cod.pack(side="left", padx=2)
+
+    tk.Label(fila1_ed_usr, text="Usuario:").pack(side="left", padx=(8, 2))
+    entry_ed_u_usr = tk.Entry(fila1_ed_usr, width=15)
+    entry_ed_u_usr.pack(side="left", padx=2)
+
+    tk.Label(fila1_ed_usr, text="Nombre completo:").pack(
+        side="left", padx=(8, 2)
+    )
+    entry_ed_u_nom = tk.Entry(fila1_ed_usr, width=24)
+    entry_ed_u_nom.pack(side="left", padx=2)
+
+    fila2_ed_usr = tk.Frame(marco_editar_usr)
+    fila2_ed_usr.pack(fill="x", padx=6, pady=3)
+
+    tk.Label(fila2_ed_usr, text="Nueva contrasena (opcional):").pack(
+        side="left", padx=(2, 2)
+    )
+    entry_ed_u_pass = tk.Entry(fila2_ed_usr, show="*", width=14)
+    entry_ed_u_pass.pack(side="left", padx=2)
+
+    tk.Label(fila2_ed_usr, text="Rol:").pack(side="left", padx=(8, 2))
+    combo_ed_u_rol = ttk.Combobox(
+        fila2_ed_usr,
+        values=["Cajero", "Administrador"],
+        state="readonly",
+        width=15,
+    )
+    combo_ed_u_rol.pack(side="left", padx=2)
+
+    usuario_en_edicion = {"id": None}
+
+    def limpiar_edicion_usuario():
+      usuario_en_edicion["id"] = None
+      lbl_ed_usr_id.config(text="ID: -")
+      for campo in (
+          entry_ed_u_cod,
+          entry_ed_u_usr,
+          entry_ed_u_nom,
+          entry_ed_u_pass,
+      ):
+        campo.delete(0, "end")
+      combo_ed_u_rol.set("")
+
+    def cargar_usuario_seleccionado(_event=None):
+      seleccion = tabla_usuarios.selection()
+      if not seleccion:
+        return
+      valores = tabla_usuarios.item(seleccion[0], "values")
+      if not valores:
+        return
+      usuario_en_edicion["id"] = int(valores[0])
+      lbl_ed_usr_id.config(text=f"ID: {valores[0]}")
+
+      entry_ed_u_cod.delete(0, "end")
+      entry_ed_u_cod.insert(0, str(valores[1]))
+
+      entry_ed_u_usr.delete(0, "end")
+      entry_ed_u_usr.insert(0, str(valores[2]))
+
+      entry_ed_u_nom.delete(0, "end")
+      entry_ed_u_nom.insert(0, str(valores[3]))
+
+      combo_ed_u_rol.set(str(valores[4]))
+      entry_ed_u_pass.delete(0, "end")
+
+    tabla_usuarios.bind("<<TreeviewSelect>>", cargar_usuario_seleccionado)
+
+    def guardar_edicion_usuario():
+      if usuario_en_edicion["id"] is None:
+        messagebox.showwarning(
+            "Editar usuario", "Selecciona primero un usuario en la tabla."
+        )
+        return
+
+      id_editado = usuario_en_edicion["id"]
+      cod_nuevo = entry_ed_u_cod.get().strip().upper()
+      usr_nuevo = entry_ed_u_usr.get().strip()
+      nom_nuevo = entry_ed_u_nom.get().strip()
+      rol_nuevo = combo_ed_u_rol.get()
+
+      ok, msg = editar_usuario(
+          id_usuario=id_editado,
+          codigo=cod_nuevo,
+          usuario=usr_nuevo,
+          rol=rol_nuevo,
+          nombre_completo=nom_nuevo,
+          nueva_password=entry_ed_u_pass.get(),
+      )
+      if ok:
+        messagebox.showinfo("Usuarios", msg)
+        if id_editado == int(datos["id"]):
+          datos["codigo"] = cod_nuevo
+          datos["usuario"] = usr_nuevo
+          datos["nombre_completo"] = nom_nuevo or usr_nuevo
+          datos["rol"] = rol_nuevo
+          lbl_cabecera.config(
+              text=(
+                  f"Usuario: {datos['usuario']} ({datos['codigo']}) | Nombre:"
+                  f" {datos['nombre_completo']} | Rol: {datos['rol']}"
+              )
+          )
+        limpiar_edicion_usuario()
+        cargar_usuarios()
+      else:
+        messagebox.showerror("Error", msg)
+
+    tk.Button(
+        fila2_ed_usr, text="Guardar cambios", command=guardar_edicion_usuario
+    ).pack(side="left", padx=(8, 4))
+    tk.Button(
+        fila2_ed_usr, text="Limpiar", command=limpiar_edicion_usuario
+    ).pack(side="left", padx=2)
+
+    cargar_usuarios()
+
+  actualizar_buscador_ventas()
   cargar_tabla()
   cargar_reportes()
-  tk.Button(tab_rep, text="Actualizar reportes", command=cargar_reportes).pack(
-      pady=6
-  )
 
   ventana.mainloop()
 
 
-crear_tablas()
+def mostrar_login():
+  crear_tablas()
 
-ventana_login = tk.Tk()
-ventana_login.title("Iniciar sesion")
-ventana_login.geometry("300x180")
+  ventana_login = tk.Tk()
+  ventana_login.title("Iniciar sesion")
+  ventana_login.geometry("310x190")
 
-tk.Label(ventana_login, text="Usuario:").pack(pady=(12, 2))
-entrada_usuario = tk.Entry(ventana_login)
-entrada_usuario.pack()
-entrada_usuario.insert(0, "admin")
+  tk.Label(ventana_login, text="Usuario o codigo:").pack(pady=(12, 2))
+  entrada_usuario = tk.Entry(ventana_login)
+  entrada_usuario.pack()
+  entrada_usuario.focus_set()
 
-tk.Label(ventana_login, text="Contrasena:").pack(pady=(8, 2))
-entrada_password = tk.Entry(ventana_login, show="*")
-entrada_password.pack()
-entrada_password.insert(0, "1234")
+  tk.Label(ventana_login, text="Contrasena:").pack(pady=(8, 2))
+  entrada_password = tk.Entry(ventana_login, show="*")
+  entrada_password.pack()
 
-tk.Button(ventana_login, text="Entrar", command=entrar).pack(pady=15)
+  def entrar(_event=None):
+    usuario = entrada_usuario.get()
+    password = entrada_password.get()
 
-ventana_login.mainloop()
+    datos = iniciar_sesion(usuario, password)
+    if datos is None:
+      messagebox.showerror(
+          "Error",
+          "Usuario/codigo o contrasena incorrectos, o cuenta inactiva.",
+      )
+      return
+
+    messagebox.showinfo(
+        "Bienvenido",
+        f"Sesion iniciada: {datos['usuario']} ({datos['codigo']}) -"
+        f" {datos['rol']}",
+    )
+    ventana_login.destroy()
+    abrir_menu(datos)
+
+  entrada_password.bind("<Return>", entrar)
+  tk.Button(ventana_login, text="Entrar", command=entrar).pack(pady=15)
+
+  ventana_login.mainloop()
+
+
+if __name__ == "__main__":
+  mostrar_login()

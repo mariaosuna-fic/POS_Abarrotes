@@ -16,11 +16,51 @@ def crear_tablas():
   cursor.execute("""
         CREATE TABLE IF NOT EXISTS usuarios (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
+            codigo TEXT UNIQUE,
             usuario TEXT UNIQUE NOT NULL,
+            nombre_completo TEXT NOT NULL DEFAULT '',
             password TEXT NOT NULL,
-            rol TEXT NOT NULL
+            rol TEXT NOT NULL,
+            activo INTEGER NOT NULL DEFAULT 1
         )
     """)
+
+  # Migracion segura si usuarios ya existia sin codigo, nombre_completo o activo
+  columnas_usr = [
+      col[1] for col in cursor.execute("PRAGMA table_info(usuarios)").fetchall()
+  ]
+  if "codigo" not in columnas_usr:
+    cursor.execute("ALTER TABLE usuarios ADD COLUMN codigo TEXT")
+  if "nombre_completo" not in columnas_usr:
+    cursor.execute(
+        "ALTER TABLE usuarios ADD COLUMN nombre_completo TEXT NOT NULL"
+        " DEFAULT ''"
+    )
+  if "activo" not in columnas_usr:
+    cursor.execute(
+        "ALTER TABLE usuarios ADD COLUMN activo INTEGER NOT NULL DEFAULT 1"
+    )
+
+  cursor.execute(
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_usuarios_codigo ON"
+      " usuarios(codigo)"
+  )
+
+  # Asignar codigo automatico a usuarios antiguos que aun tengan codigo vacio o NULL
+  sin_codigo = cursor.execute(
+      "SELECT id, usuario FROM usuarios WHERE codigo IS NULL OR TRIM(codigo)"
+      " = ''"
+  ).fetchall()
+  for uid, unom in sin_codigo:
+    cursor.execute(
+        "UPDATE usuarios SET codigo = ? WHERE id = ?",
+        (f"USR-{uid:03d}", uid),
+    )
+    cursor.execute(
+        "UPDATE usuarios SET nombre_completo = ? WHERE id = ? AND"
+        " TRIM(nombre_completo) = ''",
+        (unom.capitalize(), uid),
+    )
 
   cursor.execute("""
         CREATE TABLE IF NOT EXISTS categorias (
@@ -54,7 +94,6 @@ def crear_tablas():
         )
     """)
 
-  # Migracion segura si productos ya existia sin columna descripcion
   columnas_prod = [
       col[1] for col in cursor.execute("PRAGMA table_info(productos)").fetchall()
   ]
@@ -78,7 +117,6 @@ def crear_tablas():
         )
     """)
 
-  # Migracion segura si ventas ya existia sin columna metodo_pago
   columnas_ventas = [
       col[1] for col in cursor.execute("PRAGMA table_info(ventas)").fetchall()
   ]
@@ -112,7 +150,6 @@ def crear_tablas():
         )
     """)
 
-  # Migracion segura si mermas existia con id_producto o sin fecha
   columnas_mermas = [
       col[1] for col in cursor.execute("PRAGMA table_info(mermas)").fetchall()
   ]
@@ -129,12 +166,16 @@ def crear_tablas():
   cursor.execute("SELECT COUNT(*) FROM usuarios")
   if cursor.fetchone()[0] == 0:
     cursor.execute(
-        "INSERT INTO usuarios (usuario, password, rol) VALUES ('admin', '1234',"
-        " 'Administrador')"
+        """
+            INSERT INTO usuarios (codigo, usuario, nombre_completo, password, rol, activo)
+            VALUES ('USR-001', 'admin', 'Administrador General', '1234', 'Administrador', 1)
+            """
     )
     cursor.execute(
-        "INSERT INTO usuarios (usuario, password, rol) VALUES ('cajero',"
-        " '1234', 'Cajero')"
+        """
+            INSERT INTO usuarios (codigo, usuario, nombre_completo, password, rol, activo)
+            VALUES ('USR-002', 'cajero', 'Cajero Turno Matutino', '1234', 'Cajero', 1)
+            """
     )
 
   cursor.execute("SELECT COUNT(*) FROM categorias")
