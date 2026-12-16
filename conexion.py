@@ -16,11 +16,51 @@ def crear_tablas():
   cursor.execute("""
         CREATE TABLE IF NOT EXISTS usuarios (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
+            codigo TEXT UNIQUE,
             usuario TEXT UNIQUE NOT NULL,
+            nombre_completo TEXT NOT NULL DEFAULT '',
             password TEXT NOT NULL,
-            rol TEXT NOT NULL
+            rol TEXT NOT NULL,
+            activo INTEGER NOT NULL DEFAULT 1
         )
     """)
+
+  # Migracion segura si usuarios ya existia sin codigo, nombre_completo o activo
+  columnas_usr = [
+      col[1] for col in cursor.execute("PRAGMA table_info(usuarios)").fetchall()
+  ]
+  if "codigo" not in columnas_usr:
+    cursor.execute("ALTER TABLE usuarios ADD COLUMN codigo TEXT")
+  if "nombre_completo" not in columnas_usr:
+    cursor.execute(
+        "ALTER TABLE usuarios ADD COLUMN nombre_completo TEXT NOT NULL"
+        " DEFAULT ''"
+    )
+  if "activo" not in columnas_usr:
+    cursor.execute(
+        "ALTER TABLE usuarios ADD COLUMN activo INTEGER NOT NULL DEFAULT 1"
+    )
+
+  cursor.execute(
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_usuarios_codigo ON"
+      " usuarios(codigo)"
+  )
+
+  # Asignar codigo automatico a usuarios antiguos que aun tengan codigo vacio o NULL
+  sin_codigo = cursor.execute(
+      "SELECT id, usuario FROM usuarios WHERE codigo IS NULL OR TRIM(codigo)"
+      " = ''"
+  ).fetchall()
+  for uid, unom in sin_codigo:
+    cursor.execute(
+        "UPDATE usuarios SET codigo = ? WHERE id = ?",
+        (f"USR-{uid:03d}", uid),
+    )
+    cursor.execute(
+        "UPDATE usuarios SET nombre_completo = ? WHERE id = ? AND"
+        " TRIM(nombre_completo) = ''",
+        (unom.capitalize(), uid),
+    )
 
   cursor.execute("""
         CREATE TABLE IF NOT EXISTS categorias (
@@ -48,10 +88,19 @@ def crear_tablas():
             precio REAL NOT NULL,
             stock INTEGER NOT NULL,
             stock_minimo INTEGER NOT NULL,
+            descripcion TEXT DEFAULT '',
             FOREIGN KEY (categoria_id) REFERENCES categorias(id),
             FOREIGN KEY (proveedor_id) REFERENCES proveedores(id)
         )
     """)
+
+  columnas_prod = [
+      col[1] for col in cursor.execute("PRAGMA table_info(productos)").fetchall()
+  ]
+  if "descripcion" not in columnas_prod:
+    cursor.execute(
+        "ALTER TABLE productos ADD COLUMN descripcion TEXT DEFAULT ''"
+    )
 
   cursor.execute("""
         CREATE TABLE IF NOT EXISTS ventas (
@@ -61,11 +110,21 @@ def crear_tablas():
             subtotal REAL NOT NULL,
             descuento REAL NOT NULL,
             total REAL NOT NULL,
+            metodo_pago TEXT NOT NULL DEFAULT 'Efectivo',
             efectivo REAL NOT NULL,
             cambio REAL NOT NULL,
             FOREIGN KEY (cajero_id) REFERENCES usuarios(id)
         )
     """)
+
+  columnas_ventas = [
+      col[1] for col in cursor.execute("PRAGMA table_info(ventas)").fetchall()
+  ]
+  if "metodo_pago" not in columnas_ventas:
+    cursor.execute(
+        "ALTER TABLE ventas ADD COLUMN metodo_pago TEXT NOT NULL DEFAULT"
+        " 'Efectivo'"
+    )
 
   cursor.execute("""
         CREATE TABLE IF NOT EXISTS detalle_venta (
@@ -91,15 +150,32 @@ def crear_tablas():
         )
     """)
 
+  columnas_mermas = [
+      col[1] for col in cursor.execute("PRAGMA table_info(mermas)").fetchall()
+  ]
+  if "producto_id" not in columnas_mermas and "id_producto" in columnas_mermas:
+    cursor.execute(
+        "ALTER TABLE mermas RENAME COLUMN id_producto TO producto_id"
+    )
+    columnas_mermas = [
+        col[1] for col in cursor.execute("PRAGMA table_info(mermas)").fetchall()
+    ]
+  if "fecha" not in columnas_mermas:
+    cursor.execute("ALTER TABLE mermas ADD COLUMN fecha TEXT DEFAULT ''")
+
   cursor.execute("SELECT COUNT(*) FROM usuarios")
   if cursor.fetchone()[0] == 0:
     cursor.execute(
-        "INSERT INTO usuarios (usuario, password, rol) VALUES ('admin', '1234',"
-        " 'Administrador')"
+        """
+            INSERT INTO usuarios (codigo, usuario, nombre_completo, password, rol, activo)
+            VALUES ('USR-001', 'admin', 'Administrador General', '1234', 'Administrador', 1)
+            """
     )
     cursor.execute(
-        "INSERT INTO usuarios (usuario, password, rol) VALUES ('cajero',"
-        " '1234', 'Cajero')"
+        """
+            INSERT INTO usuarios (codigo, usuario, nombre_completo, password, rol, activo)
+            VALUES ('USR-002', 'cajero', 'Cajero Turno Matutino', '1234', 'Cajero', 1)
+            """
     )
 
   cursor.execute("SELECT COUNT(*) FROM categorias")
@@ -132,18 +208,95 @@ def crear_tablas():
   cursor.execute("SELECT COUNT(*) FROM productos")
   if cursor.fetchone()[0] == 0:
     productos_ejemplo = [
-        ("75001", "Frijol Mayocoba 1kg", 1, 5, 36.00, 20, 5),
-        ("75002", "Arroz Blanco 1kg", 1, 5, 25.00, 18, 5),
-        ("75003", "Coca-Cola Original 600ml", 2, 1, 20.00, 36, 10),
-        ("75004", "Refresco Tonicol 600ml", 2, 1, 19.00, 30, 10),
-        ("75005", "Sabritas Originales 45g", 3, 2, 18.00, 25, 8),
-        ("75006", "Doritos Nacho 62g", 3, 2, 19.00, 20, 8),
-        ("75007", "Pan Blanco Grande", 4, 3, 46.00, 12, 4),
-        ("75008", "Leche Entera 1L", 5, 4, 29.00, 4, 6),
+        (
+            "75001",
+            "Frijol Mayocoba 1kg",
+            1,
+            5,
+            36.00,
+            20,
+            5,
+            "Bolsa de 1 kg a granel o empaque",
+        ),
+        (
+            "75002",
+            "Arroz Blanco 1kg",
+            1,
+            5,
+            25.00,
+            18,
+            5,
+            "Bolsa de arroz super extra 1 kg",
+        ),
+        (
+            "75003",
+            "Coca Cola 600ml",
+            2,
+            1,
+            20.00,
+            36,
+            10,
+            "Refresco de cola retornable/desechable 600 ml",
+        ),
+        (
+            "75004",
+            "Tonicol 600ml",
+            2,
+            1,
+            19.00,
+            30,
+            10,
+            "Refresco sabor vainilla tradicional 600 ml",
+        ),
+        (
+            "75005",
+            "Sabritas Originales 45g",
+            3,
+            2,
+            18.00,
+            25,
+            8,
+            "Papas fritas saladas bolsa 45 g",
+        ),
+        (
+            "75006",
+            "Doritos Nacho 62g",
+            3,
+            2,
+            19.00,
+            20,
+            8,
+            "Totopos sabor queso nacho bolsa 62 g",
+        ),
+        (
+            "75007",
+            "Pan Blanco Grande",
+            4,
+            3,
+            46.00,
+            12,
+            4,
+            "Pan de caja blanco rebanado",
+        ),
+        (
+            "75008",
+            "Leche Entera 1L",
+            5,
+            4,
+            29.00,
+            4,
+            6,
+            "Leche pasteurizada entera envase 1 litro",
+        ),
     ]
     cursor.executemany(
-        "INSERT INTO productos (codigo, nombre, categoria_id, proveedor_id,"
-        " precio, stock, stock_minimo) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        """
+            INSERT INTO productos (
+                codigo, nombre, categoria_id, proveedor_id,
+                precio, stock, stock_minimo, descripcion
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
         productos_ejemplo,
     )
 
