@@ -1,0 +1,1 @@
+Sistema Punto de Venta para Abarrotes

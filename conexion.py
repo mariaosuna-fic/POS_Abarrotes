@@ -134,8 +134,8 @@ def crear_tablas():
     productos_ejemplo = [
         ("75001", "Frijol Mayocoba 1kg", 1, 5, 36.00, 20, 5),
         ("75002", "Arroz Blanco 1kg", 1, 5, 25.00, 18, 5),
-        ("75003", "Coca-Cola Original 600ml", 2, 1, 20.00, 36, 10),
-        ("75004", "Refresco Tonicol 600ml", 2, 1, 19.00, 30, 10),
+        ("75003", "Coca Cola 600ml", 2, 1, 20.00, 36, 10),
+        ("75004", "Tonicol 600ml", 2, 1, 19.00, 30, 10),
         ("75005", "Sabritas Originales 45g", 3, 2, 18.00, 25, 8),
         ("75006", "Doritos Nacho 62g", 3, 2, 19.00, 20, 8),
         ("75007", "Pan Blanco Grande", 4, 3, 46.00, 12, 4),
