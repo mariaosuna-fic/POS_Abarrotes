@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from conexion import conectar, crear_tablas
 
 
@@ -101,3 +103,120 @@ def registrar_merma(id_producto, cantidad, motivo):
     conn.commit()
     conn.close()
     return True, f"Merma registrada para {nombre_prod}. Stock actual: {nuevo_stock}"
+
+
+def registrar_venta(cajero_id, items, descuento=0.0, efectivo=None):
+    crear_tablas()
+    if not items:
+        return False, "No hay productos en la venta."
+
+    conn = conectar()
+    cursor = conn.cursor()
+    try:
+        subtotal = 0.0
+        detalles = []
+
+        for item in items:
+            producto_id = item["producto_id"]
+            cantidad = int(item["cantidad"])
+            if cantidad <= 0:
+                conn.rollback()
+                conn.close()
+                return False, "La cantidad debe ser mayor a cero."
+
+            cursor.execute(
+                "SELECT nombre, precio, stock FROM productos WHERE id = ?",
+                (producto_id,),
+            )
+            fila = cursor.fetchone()
+            if not fila:
+                conn.rollback()
+                conn.close()
+                return False, f"Producto ID {producto_id} no encontrado."
+
+            nombre_prod, precio_unit, stock_actual = fila
+            if cantidad > stock_actual:
+                conn.rollback()
+                conn.close()
+                return (
+                    False,
+                    f"Stock insuficiente para {nombre_prod} ({stock_actual} disp.).",
+                )
+
+            importe = round(float(precio_unit) * cantidad, 2)
+            subtotal = round(subtotal + importe, 2)
+            detalles.append((producto_id, cantidad, float(precio_unit), importe))
+
+        descuento = max(0.0, float(descuento or 0.0))
+        total = round(max(0.0, subtotal - descuento), 2)
+        monto_efectivo = total if efectivo is None else float(efectivo)
+        if monto_efectivo < total:
+            conn.rollback()
+            conn.close()
+            return False, f"Efectivo insuficiente (Total: ${total:.2f})."
+
+        cambio = round(monto_efectivo - total, 2)
+        fecha_actual = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+        cursor.execute(
+            """
+            INSERT INTO ventas (fecha, cajero_id, subtotal, descuento, total, efectivo, cambio)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (fecha_actual, cajero_id, subtotal, descuento, total, monto_efectivo, cambio),
+        )
+        venta_id = cursor.lastrowid
+
+        for producto_id, cantidad, precio_unit, importe in detalles:
+            cursor.execute(
+                """
+                INSERT INTO detalle_venta (venta_id, producto_id, cantidad, precio_unitario, importe)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (venta_id, producto_id, cantidad, precio_unit, importe),
+            )
+            cursor.execute(
+                "UPDATE productos SET stock = stock - ? WHERE id = ?",
+                (cantidad, producto_id),
+            )
+
+        conn.commit()
+        conn.close()
+        return (
+            True,
+            f"Venta #{venta_id} registrada. Total: ${total:.2f} | Cambio: ${cambio:.2f}",
+        )
+    except Exception as e:
+        conn.rollback()
+        conn.close()
+        return False, f"Error al registrar venta: {e}"
+
+
+def listar_ventas():
+    crear_tablas()
+    conn = conectar()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT v.id, v.fecha, u.usuario, v.subtotal, v.descuento, v.total, v.efectivo, v.cambio
+        FROM ventas v
+        LEFT JOIN usuarios u ON v.cajero_id = u.id
+        ORDER BY v.id DESC
+    """)
+    filas = cursor.fetchall()
+    conn.close()
+    return filas
+
+
+def listar_mermas():
+    crear_tablas()
+    conn = conectar()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT m.id, p.nombre, m.cantidad, m.motivo
+        FROM mermas m
+        LEFT JOIN productos p ON m.id_producto = p.id
+        ORDER BY m.id DESC
+    """)
+    filas = cursor.fetchall()
+    conn.close()
+    return filas
