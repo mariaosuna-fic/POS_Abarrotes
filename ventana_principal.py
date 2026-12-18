@@ -26,7 +26,7 @@ from operaciones import (
     sugerir_siguiente_codigo_usuario,
 )
 
-
+# ventana del ticket
 def mostrar_ventana_ticket(parent, venta_id):
   ruta = generar_archivo_ticket(venta_id)
   texto = construir_texto_ticket(venta_id)
@@ -53,7 +53,7 @@ def mostrar_ventana_ticket(parent, venta_id):
 
   tk.Button(pie, text="Cerrar", command=win.destroy).pack(side="right")
 
-
+# menu principal segun el rol
 def abrir_menu(datos):
   ventana = tk.Tk()
   ventana.title("POS Abarrotes")
@@ -93,7 +93,7 @@ def abrir_menu(datos):
   pestanas = ttk.Notebook(ventana)
   pestanas.pack(fill="both", expand=True, padx=10, pady=10)
 
-  # Pestaña Inicio
+  # pestana inicio
   tab_inicio = ttk.Frame(pestanas)
   pestanas.add(tab_inicio, text="Inicio")
 
@@ -105,7 +105,7 @@ def abrir_menu(datos):
   cargar_tabla = lambda _event=None: None
   cargar_reportes = lambda: None
 
-  # Pestaña Inventario y Mermas (solo visible para Administrador)
+  # pestana inventario y mermas
   if es_admin:
     tab_inv = ttk.Frame(pestanas)
     pestanas.add(tab_inv, text="Inventario y Mermas")
@@ -182,7 +182,7 @@ def abrir_menu(datos):
         side="left", padx=4
     )
 
-    # Formulario completo para agregar producto
+    # alta de producto
     marco_alta = ttk.LabelFrame(tab_inv, text="Nuevo producto")
     marco_alta.pack(fill="x", padx=8, pady=3)
 
@@ -284,7 +284,7 @@ def abrir_menu(datos):
         side="left", padx=8
     )
 
-    # Formulario para editar producto seleccionado en la tabla
+    # edicion de producto
     marco_editar = ttk.LabelFrame(
         tab_inv, text="Editar producto seleccionado (selecciona una fila)"
     )
@@ -444,7 +444,7 @@ def abrir_menu(datos):
         side="left", padx=2
     )
 
-    # Formulario sencillo para registrar merma
+    # registro de merma
     marco_merma = ttk.LabelFrame(tab_inv, text="Registrar merma")
     marco_merma.pack(fill="x", padx=8, pady=3)
 
@@ -485,7 +485,7 @@ def abrir_menu(datos):
         side="left", padx=6
     )
 
-  # Pestaña Ventas (disponible para Cajero y Administrador)
+  # pestana ventas
   tab_ventas = ttk.Frame(pestanas)
   pestanas.add(tab_ventas, text="Ventas")
 
@@ -803,7 +803,7 @@ def abrir_menu(datos):
       fg="white",
   ).pack(side="left", padx=8)
 
-  # Pestaña Reportes (solo visible para Administrador)
+  # pestana reportes
   if es_admin:
     tab_rep = ttk.Frame(pestanas)
     pestanas.add(tab_rep, text="Reportes")
@@ -950,7 +950,7 @@ def abrir_menu(datos):
         tab_rep, text="Actualizar reportes", command=cargar_reportes
     ).pack(pady=6)
 
-  # Pestaña Usuarios (solo visible para Administrador)
+  # pestana usuarios
   if es_admin:
     tab_usuarios = ttk.Frame(pestanas)
     pestanas.add(tab_usuarios, text="Usuarios")
@@ -1008,7 +1008,7 @@ def abrir_menu(datos):
         command=alternar_estado_usuario,
     ).pack(side="right")
 
-    # Formulario para registrar nuevo usuario
+    # alta de usuario
     marco_nuevo_usr = ttk.LabelFrame(
         tab_usuarios, text="Registrar nuevo usuario"
     )
@@ -1075,7 +1075,7 @@ def abrir_menu(datos):
         fg="white",
     ).pack(side="left", padx=10)
 
-    # Formulario para editar usuario seleccionado
+    # edicion de usuario
     marco_editar_usr = ttk.LabelFrame(
         tab_usuarios, text="Editar usuario seleccionado (selecciona una fila)"
     )
@@ -1213,7 +1213,7 @@ def abrir_menu(datos):
 
   ventana.mainloop()
 
-
+# pantalla de login
 def mostrar_login():
   crear_tablas()
 

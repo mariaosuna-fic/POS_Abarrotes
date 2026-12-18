@@ -5,7 +5,7 @@ from conexion import conectar, crear_tablas
 
 CARPETA_TICKETS = Path("tickets")
 
-
+# valida usuario o codigo y clave para entrar
 def iniciar_sesion(usuario_o_codigo, password):
   crear_tablas()
   identificador = (usuario_o_codigo or "").strip()
@@ -40,7 +40,7 @@ def iniciar_sesion(usuario_o_codigo, password):
       "rol": fila[4],
   }
 
-
+# trae todos los usuarios para la tabla
 def listar_usuarios():
   crear_tablas()
   conn = conectar()
@@ -55,7 +55,7 @@ def listar_usuarios():
   conn.close()
   return filas
 
-
+# arma el siguiente codigo de usuario disponible
 def sugerir_siguiente_codigo_usuario():
   crear_tablas()
   conn = conectar()
@@ -66,6 +66,7 @@ def sugerir_siguiente_codigo_usuario():
   return f"USR-{int(siguiente):03d}"
 
 
+# da de alta un usuario nuevo
 def registrar_usuario(
     codigo, usuario, password, rol, nombre_completo="", activo=1
 ):
@@ -129,7 +130,7 @@ def registrar_usuario(
     conn.close()
     return False, f"No se pudo registrar el usuario: {e}"
 
-
+# actualiza datos de un usuario existente
 def editar_usuario(
     id_usuario, codigo, usuario, rol, nombre_completo="", nueva_password=""
 ):
@@ -240,6 +241,7 @@ def editar_usuario(
     return False, f"No se pudo actualizar el usuario: {e}"
 
 
+# activa o desactiva cuentas sin bloquear al ultimo admin
 def cambiar_estado_usuario(id_usuario, usuario_actual_id):
   crear_tablas()
   if int(id_usuario) == int(usuario_actual_id):
@@ -282,7 +284,7 @@ def cambiar_estado_usuario(id_usuario, usuario_actual_id):
     conn.close()
     return False, f"No se pudo cambiar el estado: {e}"
 
-
+# catalogo de categorias
 def listar_categorias():
   crear_tablas()
   conn = conectar()
@@ -292,7 +294,7 @@ def listar_categorias():
   conn.close()
   return filas
 
-
+# catalogo de proveedores
 def listar_proveedores():
   crear_tablas()
   conn = conectar()
@@ -302,7 +304,7 @@ def listar_proveedores():
   conn.close()
   return filas
 
-
+# consulta productos con filtro 
 def listar_productos(filtro=""):
   crear_tablas()
   conn = conectar()
@@ -334,7 +336,7 @@ def listar_productos(filtro=""):
   conn.close()
   return filas
 
-
+# busca un producto por id
 def obtener_producto(id_producto):
   crear_tablas()
   conn = conectar()
@@ -364,7 +366,7 @@ def obtener_producto(id_producto):
       "descripcion": fila[8],
   }
 
-
+# agrega un producto al inventario
 def agregar_producto(
     codigo,
     nombre,
@@ -415,7 +417,7 @@ def agregar_producto(
     conn.close()
     return False, f"No se pudo agregar el producto: {e}"
 
-
+# edita un producto existente
 def editar_producto(
     id_producto,
     codigo,
@@ -479,6 +481,7 @@ def editar_producto(
     return False, f"No se pudo actualizar el producto: {e}"
 
 
+# descuenta stock y guarda la merma
 def registrar_merma(id_producto, cantidad, motivo):
   crear_tablas()
   if cantidad <= 0:
@@ -525,7 +528,7 @@ def registrar_merma(id_producto, cantidad, motivo):
     conn.close()
     return False, f"Error al registrar merma: {e}"
 
-
+# guarda la venta y creacion de ticket 
 def registrar_venta(
     cajero_id, items, descuento=0.0, efectivo=None, metodo_pago="Efectivo"
 ):
@@ -652,7 +655,7 @@ def registrar_venta(
     conn.close()
     return False, f"Error al registrar venta: {e}", None
 
-
+# construir ticket
 def construir_texto_ticket(venta_id):
   crear_tablas()
   conn = conectar()
@@ -719,13 +722,13 @@ def construir_texto_ticket(venta_id):
       f"Pagado      : ${float(pagado):>8.2f}",
       f"Cambio      : ${float(cambio):>8.2f}",
       "========================================",
-      "       Gracias por su compra!           ",
+      "       ¡Gracias por su compra!           ",
       "========================================",
   ])
 
   return "\n".join(lineas)
 
-
+# guardar el ticket en la carpeta tickets/
 def generar_archivo_ticket(venta_id):
   texto = construir_texto_ticket(venta_id)
   if texto is None:
@@ -735,7 +738,7 @@ def generar_archivo_ticket(venta_id):
   ruta.write_text(texto, encoding="utf-8")
   return str(ruta)
 
-
+# historial de ventas
 def listar_ventas():
   crear_tablas()
   conn = conectar()
@@ -751,7 +754,7 @@ def listar_ventas():
   conn.close()
   return filas
 
-
+# mermas
 def listar_mermas():
   crear_tablas()
   conn = conectar()
@@ -766,7 +769,7 @@ def listar_mermas():
   conn.close()
   return filas
 
-
+# totales generales de ventas
 def reporte_ventas_resumen():
   crear_tablas()
   conn = conectar()
@@ -787,7 +790,7 @@ def reporte_ventas_resumen():
       "ingresos_totales": round(float(fila[3]), 2),
   }
 
-
+# productos con stock igual o menor al minimo
 def reporte_productos_bajo_stock():
   crear_tablas()
   conn = conectar()
@@ -805,7 +808,7 @@ def reporte_productos_bajo_stock():
   conn.close()
   return filas
 
-
+# resumen de mermas
 def reporte_mermas_resumen():
   crear_tablas()
   conn = conectar()

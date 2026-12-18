@@ -1,18 +1,19 @@
 import sqlite3
 
+# base de datos local
 NOMBRE_BD = "tienda_abarrotes.db"
 
-
+# conexion de bd
 def conectar():
   conn = sqlite3.connect(NOMBRE_BD)
   conn.execute("PRAGMA foreign_keys = ON")
   return conn
 
-
 def crear_tablas():
   conn = conectar()
   cursor = conn.cursor()
 
+  # tabla usuarios
   cursor.execute("""
         CREATE TABLE IF NOT EXISTS usuarios (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -25,7 +26,6 @@ def crear_tablas():
         )
     """)
 
-  # Migracion segura si usuarios ya existia sin codigo, nombre_completo o activo
   columnas_usr = [
       col[1] for col in cursor.execute("PRAGMA table_info(usuarios)").fetchall()
   ]
@@ -46,7 +46,6 @@ def crear_tablas():
       " usuarios(codigo)"
   )
 
-  # Asignar codigo automatico a usuarios antiguos que aun tengan codigo vacio o NULL
   sin_codigo = cursor.execute(
       "SELECT id, usuario FROM usuarios WHERE codigo IS NULL OR TRIM(codigo)"
       " = ''"
@@ -62,6 +61,7 @@ def crear_tablas():
         (unom.capitalize(), uid),
     )
 
+  # tabla categorias
   cursor.execute("""
         CREATE TABLE IF NOT EXISTS categorias (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -69,6 +69,7 @@ def crear_tablas():
         )
     """)
 
+  # tabla proveedores
   cursor.execute("""
         CREATE TABLE IF NOT EXISTS proveedores (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -78,6 +79,7 @@ def crear_tablas():
         )
     """)
 
+  # tabla productos
   cursor.execute("""
         CREATE TABLE IF NOT EXISTS productos (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -102,6 +104,7 @@ def crear_tablas():
         "ALTER TABLE productos ADD COLUMN descripcion TEXT DEFAULT ''"
     )
 
+  # tabla ventas
   cursor.execute("""
         CREATE TABLE IF NOT EXISTS ventas (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -126,6 +129,7 @@ def crear_tablas():
         " 'Efectivo'"
     )
 
+  # tabla detalle de venta
   cursor.execute("""
         CREATE TABLE IF NOT EXISTS detalle_venta (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -139,6 +143,7 @@ def crear_tablas():
         )
     """)
 
+  # tabla mermas
   cursor.execute("""
         CREATE TABLE IF NOT EXISTS mermas (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -163,6 +168,8 @@ def crear_tablas():
   if "fecha" not in columnas_mermas:
     cursor.execute("ALTER TABLE mermas ADD COLUMN fecha TEXT DEFAULT ''")
 
+# bd con valores iniciales
+  # usuarios iniciales
   cursor.execute("SELECT COUNT(*) FROM usuarios")
   if cursor.fetchone()[0] == 0:
     cursor.execute(
@@ -178,6 +185,7 @@ def crear_tablas():
             """
     )
 
+  # categorias iniciales
   cursor.execute("SELECT COUNT(*) FROM categorias")
   if cursor.fetchone()[0] == 0:
     categorias = [
@@ -191,6 +199,7 @@ def crear_tablas():
         "INSERT INTO categorias (nombre) VALUES (?)", categorias
     )
 
+  # proveedores iniciales
   cursor.execute("SELECT COUNT(*) FROM proveedores")
   if cursor.fetchone()[0] == 0:
     proveedores = [
@@ -205,6 +214,7 @@ def crear_tablas():
         proveedores,
     )
 
+  # productos iniciales
   cursor.execute("SELECT COUNT(*) FROM productos")
   if cursor.fetchone()[0] == 0:
     productos_ejemplo = [
