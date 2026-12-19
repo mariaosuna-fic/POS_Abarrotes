@@ -5,7 +5,7 @@ from conexion import conectar, crear_tablas
 
 CARPETA_TICKETS = Path("tickets")
 
-
+# busca por usuario o codigo y checa que este activo
 def iniciar_sesion(usuario_o_codigo, password):
   crear_tablas()
   identificador = (usuario_o_codigo or "").strip()
@@ -129,7 +129,7 @@ def registrar_usuario(
     conn.close()
     return False, f"No se pudo registrar el usuario: {e}"
 
-
+# valida que no se quede el sistema sin administradores
 def editar_usuario(
     id_usuario, codigo, usuario, rol, nombre_completo="", nueva_password=""
 ):

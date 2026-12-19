@@ -25,7 +25,7 @@ def crear_tablas():
         )
     """)
 
-  # Migracion segura si usuarios ya existia sin codigo, nombre_completo o activo
+  # revisar si faltan columnas en usuarios
   columnas_usr = [
       col[1] for col in cursor.execute("PRAGMA table_info(usuarios)").fetchall()
   ]
@@ -46,7 +46,7 @@ def crear_tablas():
       " usuarios(codigo)"
   )
 
-  # Asignar codigo automatico a usuarios antiguos que aun tengan codigo vacio o NULL
+  # llenar codigo a usuarios viejos
   sin_codigo = cursor.execute(
       "SELECT id, usuario FROM usuarios WHERE codigo IS NULL OR TRIM(codigo)"
       " = ''"
